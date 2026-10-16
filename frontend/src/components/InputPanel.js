@@ -88,73 +88,73 @@ const InputPanel = () => {
     : customOpen ? CUSTOM_LOC : form.locationLabel;
 
   return (
-    <div data-testid="dashboard-input-panel" className="mb-5 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+    <div data-testid="dashboard-input-panel" className="mb-5 rounded-2xl border border-stone-200/90 bg-white p-5 shadow-xs">
       <div className="grid gap-4 lg:grid-cols-12">
         <div className="lg:col-span-4">
-          <Label className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.18em] text-stone-500">
-            <Car size={12} /> Vehicle
+          <Label className="flex items-center gap-1.5 text-xs font-semibold text-stone-700">
+            <Car size={13} className="text-emerald-600" /> Vehicle Profile
           </Label>
           <Select value={currentVehicle} onValueChange={onVehicleChange}>
-            <SelectTrigger data-testid="dash-vehicle-select" className="mt-1 h-11 rounded-xl">
+            <SelectTrigger data-testid="dash-vehicle-select" className="mt-1.5 h-11 rounded-xl border-stone-200 bg-stone-50/50 hover:bg-white transition-colors">
               <SelectValue>{activeVehicleLabel}</SelectValue>
             </SelectTrigger>
             <SelectContent>
               {VEHICLES.map((v) => (
                 <SelectItem key={v.id} value={v.id} data-testid={`dash-vehicle-${v.id}`}>
-                  <span className="font-medium">{v.brand} {v.model}</span>
-                  <span className="ml-2 text-xs text-stone-500">{v.range_km} km</span>
+                  <span className="font-medium text-stone-900">{v.brand} {v.model}</span>
+                  <span className="ml-2 text-xs text-stone-500">({v.range_km} km range)</span>
                 </SelectItem>
               ))}
               <SelectItem value="__custom__" data-testid="dash-vehicle-custom">
-                <span className="font-medium text-green-700">+ Custom vehicle…</span>
+                <span className="font-semibold text-emerald-700">+ Custom vehicle specifications…</span>
               </SelectItem>
             </SelectContent>
           </Select>
           {vehicle.mode === "custom" && (
-            <div className="mt-3 grid gap-2 rounded-xl bg-stone-50 p-3 sm:grid-cols-3">
-              <Input data-testid="dash-custom-brand" placeholder="Brand" value={vehicle.custom.brand}
+            <div className="mt-3 grid gap-2 rounded-xl bg-stone-50/90 border border-stone-100 p-3 sm:grid-cols-3">
+              <Input data-testid="dash-custom-brand" placeholder="Brand (e.g. Tesla)" value={vehicle.custom.brand}
                 onChange={(e) => setVehicle((s) => ({ ...s, custom: { ...s.custom, brand: e.target.value } }))}
-                className="h-9 rounded-lg" />
-              <Input data-testid="dash-custom-model" placeholder="Model" value={vehicle.custom.model}
+                className="h-9 rounded-lg bg-white" />
+              <Input data-testid="dash-custom-model" placeholder="Model (e.g. 3 LR)" value={vehicle.custom.model}
                 onChange={(e) => setVehicle((s) => ({ ...s, custom: { ...s.custom, model: e.target.value } }))}
-                className="h-9 rounded-lg" />
-              <Input data-testid="dash-custom-range" type="number" placeholder="Range km" value={vehicle.custom.range_km}
+                className="h-9 rounded-lg bg-white" />
+              <Input data-testid="dash-custom-range" type="number" placeholder="Range (km)" value={vehicle.custom.range_km}
                 onChange={(e) => {
                   const n = Number(e.target.value);
                   setVehicle((s) => ({ ...s, custom: { ...s.custom, range_km: n } }));
                   setForm((f) => ({ ...f, vehicle_range_km: n || 350 }));
                 }}
-                className="h-9 rounded-lg" />
+                className="h-9 rounded-lg bg-white" />
             </div>
           )}
         </div>
 
         <div className="lg:col-span-2">
-          <Label className="text-[10px] font-bold uppercase tracking-[0.18em] text-stone-500">Battery</Label>
-          <div className="mt-1 flex items-end gap-2">
-            <span className={`font-['Outfit'] text-2xl font-bold ${emergency ? "text-red-600" : "text-stone-900"}`} data-testid="dash-battery-display">
+          <Label className="text-xs font-semibold text-stone-700">Current Battery</Label>
+          <div className="mt-1 flex items-baseline justify-between">
+            <span className={`font-['Outfit'] text-2xl font-bold tracking-tight ${emergency ? "text-red-600" : "text-stone-900"}`} data-testid="dash-battery-display">
               {form.battery_level}%
             </span>
-            <span className="mb-1 text-xs text-stone-500">≈ {Math.round((form.battery_level / 100) * form.vehicle_range_km)} km</span>
+            <span className="text-xs text-stone-500 font-medium">≈ {Math.round((form.battery_level / 100) * form.vehicle_range_km)} km</span>
           </div>
-          <Slider data-testid="dash-battery-slider" className="mt-2" value={[form.battery_level]}
+          <Slider data-testid="dash-battery-slider" className="mt-3" value={[form.battery_level]}
             onValueChange={([v]) => setForm((f) => ({ ...f, battery_level: v }))} min={1} max={100} step={1} />
         </div>
 
         <div className="lg:col-span-2">
-          <Label className="text-[10px] font-bold uppercase tracking-[0.18em] text-stone-500">Required (kWh)</Label>
+          <Label className="text-xs font-semibold text-stone-700">Target Energy (kWh)</Label>
           <Input data-testid="dash-required-charge" type="number" min={5} max={100} value={form.required_charge}
             onChange={(e) => setForm((f) => ({ ...f, required_charge: Number(e.target.value) }))}
-            className="mt-1 h-11 rounded-xl text-base font-semibold" />
+            className="mt-1.5 h-11 rounded-xl text-base font-semibold border-stone-200 bg-stone-50/50" />
         </div>
 
         <div className="lg:col-span-4">
-          <Label className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.18em] text-stone-500">
-            <MapPin size={12} /> Location
+          <Label className="flex items-center gap-1.5 text-xs font-semibold text-stone-700">
+            <MapPin size={13} className="text-emerald-600" /> Origin Location
           </Label>
-          <div className="mt-1 flex gap-2">
+          <div className="mt-1.5 flex gap-2">
             <Select value={selectValueForLoc} onValueChange={onLocChange}>
-              <SelectTrigger data-testid="dash-location-select" className="h-11 rounded-xl">
+              <SelectTrigger data-testid="dash-location-select" className="h-11 rounded-xl border-stone-200 bg-stone-50/50 hover:bg-white transition-colors">
                 <SelectValue>{form.locationLabel}</SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -162,22 +162,22 @@ const InputPanel = () => {
                   <SelectItem key={l.label} value={l.label} data-testid={`dash-loc-${l.label}`}>{l.label}</SelectItem>
                 ))}
                 <SelectItem value={CUSTOM_LOC} data-testid="dash-loc-custom">
-                  <span className="font-medium text-green-700">+ Custom coordinates…</span>
+                  <span className="font-semibold text-emerald-700">+ Custom coordinates…</span>
                 </SelectItem>
               </SelectContent>
             </Select>
             <Button type="button" variant="outline" onClick={useMyLocation} data-testid="dash-use-my-location" disabled={locating}
-              className="h-11 shrink-0 rounded-xl border-stone-200 px-3 font-semibold text-stone-800 hover:bg-stone-100">
-              <Crosshair size={14} className="mr-1" />
-              {locating ? "Locating…" : "My location"}
+              className="h-11 shrink-0 rounded-xl border-stone-200 px-3.5 font-medium text-stone-700 hover:bg-stone-50 transition-colors">
+              <Crosshair size={14} className="mr-1.5 text-emerald-600" />
+              {locating ? "Locating…" : "My GPS"}
             </Button>
           </div>
           {customOpen && (
-            <div className="mt-3 grid gap-2 rounded-xl bg-stone-50 p-3 sm:grid-cols-2">
+            <div className="mt-3 grid gap-2 rounded-xl bg-stone-50/90 border border-stone-100 p-3 sm:grid-cols-2">
               <Input data-testid="dash-custom-lat" type="number" step="0.0001" placeholder="Latitude" value={form.user_lat}
-                onChange={(e) => setForm((f) => ({ ...f, user_lat: Number(e.target.value) }))} className="h-9 rounded-lg" />
+                onChange={(e) => setForm((f) => ({ ...f, user_lat: Number(e.target.value) }))} className="h-9 rounded-lg bg-white" />
               <Input data-testid="dash-custom-lng" type="number" step="0.0001" placeholder="Longitude" value={form.user_lng}
-                onChange={(e) => setForm((f) => ({ ...f, user_lng: Number(e.target.value) }))} className="h-9 rounded-lg" />
+                onChange={(e) => setForm((f) => ({ ...f, user_lng: Number(e.target.value) }))} className="h-9 rounded-lg bg-white" />
             </div>
           )}
         </div>

@@ -16,43 +16,53 @@ const StationDetail = ({ station, onBook, emergency }) => {
   };
 
   return (
-    <div data-testid="station-detail" className="sticky top-24 overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm">
-      <div className="relative h-36 w-full overflow-hidden">
-        <img src={station.image} alt={station.name} className="h-full w-full object-cover" />
-        <div className="absolute inset-0 bg-gradient-to-t from-stone-900/60 to-transparent" />
+    <div data-testid="station-detail" className="sticky top-20 overflow-hidden rounded-2xl border border-stone-200/90 bg-white shadow-xs">
+      <div className="relative h-40 w-full overflow-hidden bg-stone-900">
+        <img
+          src={station.image}
+          alt={station.name}
+          className="h-full w-full object-cover opacity-90 transition-opacity"
+          onError={(e) => { e.currentTarget.src = "https://images.unsplash.com/photo-1671785253964-bdb43087ed99?auto=format&fit=crop&w=800&q=80"; }}
+        />
+        <div className="absolute inset-0 bg-gradient-to-t from-stone-950/80 via-stone-950/30 to-transparent" />
         <div className="absolute bottom-3 left-4 right-4 text-white">
-          <p className="text-[10px] font-bold uppercase tracking-[0.18em] opacity-80">{station.station_id}</p>
-          <h3 className="font-['Outfit'] text-xl font-semibold leading-tight tracking-tight">{station.name}</h3>
+          <span className="inline-block rounded-md bg-white/20 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider backdrop-blur-xs">
+            {station.station_id}
+          </span>
+          <h3 className="font-['Outfit'] text-xl font-bold leading-tight tracking-tight mt-1">{station.name}</h3>
         </div>
-        <span className="absolute top-3 right-3 flex items-center gap-1 rounded-full bg-white/90 px-2 py-1 text-xs font-semibold text-stone-900">
-          <Star size={12} className="text-amber-500" /> {station.rating}
+        <span className="absolute top-3 right-3 flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-xs font-bold text-stone-900 shadow-2xs">
+          <Star size={12} className="text-amber-500 fill-amber-500" /> {station.rating}
         </span>
       </div>
 
       <div className="space-y-4 p-5">
-        <p className="flex items-center gap-1 text-sm text-stone-600">
-          <MapPin size={13} /> {station.address}
+        <p className="flex items-start gap-1.5 text-xs text-stone-600 font-medium">
+          <MapPin size={13} className="text-stone-400 shrink-0 mt-0.5" />
+          <span>{station.address}</span>
         </p>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-2.5">
           <Field icon={<Route size={13} />} label="Distance" value={`${station.distance_km} km`} />
-          <Field icon={<Clock size={13} />} label="ETA" value={`${station.travel_time_min} min`} />
-          <Field icon={<Users size={13} />} label="Available" value={`${station.available_slots}/${station.total_slots}`} />
-          <Field icon={<Zap size={13} />} label="Rate" value={`${station.charging_rate} kW`} />
-          <Field icon={<Clock size={13} />} label="Wait" value={`${station.wait_time_min} min`} />
-          <Field icon={<Zap size={13} />} label="Charge time" value={`${station.charging_time_min} min`} />
-          <Field icon={<DollarSign size={13} />} label="Price" value={`₹${station.price_per_kwh}/kWh`} />
-          <Field icon={<Zap size={13} />} label="Fast chargers" value={`${station.fast_charger_count}`} />
+          <Field icon={<Clock size={13} />} label="Travel Time" value={`${station.travel_time_min} min`} />
+          <Field icon={<Users size={13} />} label="Available Bays" value={`${station.available_slots} / ${station.total_slots}`} />
+          <Field icon={<Zap size={13} />} label="Charger Rate" value={`${station.charging_rate} kW`} />
+          <Field icon={<Clock size={13} />} label="Wait Time" value={`${station.wait_time_min} min`} />
+          <Field icon={<Zap size={13} />} label="Charge Est." value={`${station.charging_time_min} min`} />
+          <Field icon={<DollarSign size={13} />} label="Tariff" value={`₹${station.price_per_kwh}/kWh`} />
+          <Field icon={<Zap size={13} />} label="Fast Chargers" value={`${station.fast_charger_count} units`} />
         </div>
         <div className="flex flex-col gap-2 pt-1">
           <Button
             data-testid="detail-book-btn"
             onClick={onBook}
-            className={`h-11 rounded-full font-semibold text-white shadow-sm ${emergency ? "bg-red-500 hover:bg-red-600" : "bg-green-600 hover:bg-green-700"}`}
+            className={`h-11 rounded-xl font-semibold text-white shadow-xs transition-colors ${
+              emergency ? "bg-red-600 hover:bg-red-700" : "bg-emerald-600 hover:bg-emerald-700"
+            }`}
           >
-            Book this station
+            Reserve charging slot
           </Button>
-          <Button variant="outline" data-testid="detail-navigate-btn" onClick={navigate} className="h-11 rounded-full border-stone-200 font-semibold text-stone-800 hover:bg-stone-100">
-            <Navigation size={14} className="mr-1" /> Navigate
+          <Button variant="outline" data-testid="detail-navigate-btn" onClick={navigate} className="h-11 rounded-xl border-stone-200 font-semibold text-stone-800 hover:bg-stone-50 transition-colors">
+            <Navigation size={14} className="mr-1.5 text-emerald-600" /> Open Navigation Route
           </Button>
         </div>
       </div>

@@ -120,22 +120,26 @@ const Home = () => {
               <div aria-hidden className="absolute left-1/2 top-1/2 h-[520px] w-[520px] -translate-x-1/2 -translate-y-1/2 rounded-full blur-3xl"
                 style={{ background: `radial-gradient(closest-side, ${activeVehicle.color}33, transparent)` }} />
 
-              <div className="relative flex min-h-[300px] flex-col items-center justify-center">
-                <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-stone-500">{activeVehicle.year} · Signature</p>
-                <motion.p key={activeVehicle.id + "-n"} initial={{ scale: 0.92, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ duration: 0.55 }}
-                  className="mt-3 text-center font-['Outfit'] text-4xl font-bold leading-none tracking-tight text-stone-900 sm:text-5xl lg:text-6xl"
-                  style={{ WebkitTextStroke: "1px rgba(15,23,42,0.05)" }}>
-                  {activeVehicle.model.split(" ")[0].toUpperCase()}
+              <div className="relative flex min-h-[220px] flex-col items-center justify-center text-center">
+                <span className="rounded-full bg-stone-900/5 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.25em] text-stone-600 backdrop-blur-xs">
+                  {activeVehicle.year} Edition · {activeVehicle.brand}
+                </span>
+                <motion.p key={activeVehicle.id + "-n"} initial={{ scale: 0.96, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ duration: 0.4 }}
+                  className="mt-3 font-['Outfit'] text-4xl font-bold leading-tight tracking-tight text-stone-900 sm:text-5xl lg:text-6xl">
+                  {activeVehicle.model}
                 </motion.p>
-                <p className="mt-4 max-w-md text-center text-sm text-stone-600">
-                  {activeVehicle.brand} {activeVehicle.model} — engineered for intelligent range and zero-range-anxiety charging.
+                <p className="mt-3 max-w-lg text-sm text-stone-600 leading-relaxed">
+                  Calibrated for intelligent highway range, smart queue prediction, and zero-anxiety DC fast charging.
                 </p>
               </div>
 
-              <FloatingBadge style={{ top: "14%", left: "8%" }} label="Range" value={`${activeVehicle.range_km} km`} delay={0.1} />
-              <FloatingBadge style={{ top: "14%", right: "8%" }} label="Battery" value={`${activeVehicle.battery_kwh} kWh`} delay={0.2} />
-              <FloatingBadge style={{ bottom: "14%", left: "10%" }} label="Power" value={`${activeVehicle.power_kw} kW`} delay={0.3} />
-              <FloatingBadge style={{ bottom: "14%", right: "10%" }} label="Fast Charge" value={activeVehicle.fast_charge} delay={0.4} />
+              {/* Integrated Specification Dock (Responsive & Legible) */}
+              <div className="relative mt-6 grid grid-cols-2 gap-2.5 rounded-2xl border border-stone-200/80 bg-white/90 p-3 backdrop-blur-md sm:grid-cols-4 sm:p-4">
+                <SpecItem label="Claimed Range" value={`${activeVehicle.range_km} km`} sub="Certified Range" />
+                <SpecItem label="Battery Pack" value={`${activeVehicle.battery_kwh} kWh`} sub="Lithium-ion" />
+                <SpecItem label="Peak Power" value={`${activeVehicle.power_kw} kW`} sub="Electric Motor" />
+                <SpecItem label="Fast Charge" value={activeVehicle.fast_charge} sub="CCS2 Standard" />
+              </div>
             </motion.div>
 
             {vehicle.mode === "preset" && vehicleOptions.length > 0 && (
@@ -145,9 +149,9 @@ const Home = () => {
                   return (
                     <button key={v.id} data-testid={`vehicle-chip-${v.id}`}
                       onClick={() => setVehicle((s) => ({ ...s, mode: "preset", id: v.id }))}
-                      className={`flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium transition-all ${active ? "border-green-600 bg-green-50 text-green-900" : "border-stone-200 bg-white text-stone-700 hover:border-stone-300"}`}>
-                      <Car size={14} /> {v.model}
-                      <span className="text-xs text-stone-500">{v.range_km}km</span>
+                      className={`flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium transition-all ${active ? "border-emerald-600 bg-emerald-50/80 text-emerald-950 font-semibold shadow-xs" : "border-stone-200 bg-white text-stone-700 hover:border-stone-300 hover:bg-stone-50"}`}>
+                      <Car size={14} className={active ? "text-emerald-600" : "text-stone-400"} /> {v.model}
+                      <span className={`text-xs ${active ? "text-emerald-700 font-normal" : "text-stone-500"}`}>{v.range_km} km</span>
                     </button>
                   );
                 })}
@@ -155,19 +159,19 @@ const Home = () => {
             )}
 
             {vehicle.mode === "custom" && (
-              <div className="mt-4 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+              <div className="mt-4 rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
                 <div className="mb-3 flex items-center gap-2">
-                  <Plus size={14} className="text-green-700" />
-                  <p className="text-xs font-bold uppercase tracking-[0.18em] text-stone-500">Custom vehicle</p>
+                  <Plus size={14} className="text-emerald-700" />
+                  <p className="text-xs font-bold uppercase tracking-[0.18em] text-stone-500">Custom vehicle specifications</p>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-3">
-                  <Input data-testid="custom-brand" placeholder="Brand" value={vehicle.custom.brand}
+                  <Input data-testid="custom-brand" placeholder="Brand (e.g. Tesla, BYD)" value={vehicle.custom.brand}
                     onChange={(e) => setVehicle((s) => ({ ...s, custom: { ...s.custom, brand: e.target.value } }))}
                     className="h-10 rounded-xl" />
-                  <Input data-testid="custom-model" placeholder="Model" value={vehicle.custom.model}
+                  <Input data-testid="custom-model" placeholder="Model (e.g. Model Y)" value={vehicle.custom.model}
                     onChange={(e) => setVehicle((s) => ({ ...s, custom: { ...s.custom, model: e.target.value } }))}
                     className="h-10 rounded-xl" />
-                  <Input data-testid="custom-range" type="number" placeholder="Range km" value={vehicle.custom.range_km}
+                  <Input data-testid="custom-range" type="number" placeholder="Range in km (e.g. 450)" value={vehicle.custom.range_km}
                     onChange={(e) => setVehicle((s) => ({ ...s, custom: { ...s.custom, range_km: Number(e.target.value) } }))}
                     className="h-10 rounded-xl" />
                 </div>
@@ -177,33 +181,38 @@ const Home = () => {
 
           <div className="lg:col-span-3">
             <AnimatePresence mode="wait">
-              <motion.div key={tab} initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.35 }} className="rounded-3xl bg-stone-900 p-6 text-white shadow-lg">
-                <div className="mb-4 flex items-center gap-2">
-                  <span className="grid h-9 w-9 place-items-center rounded-lg bg-white/10"><Sparkles size={16} /></span>
+              <motion.div key={tab} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.25 }} className="rounded-3xl bg-stone-900 p-6 text-white shadow-md">
+                <div className="mb-4 flex items-center gap-2.5">
+                  <span className="grid h-9 w-9 place-items-center rounded-xl bg-white/10 text-emerald-400"><Sparkles size={16} /></span>
                   <div className="leading-tight">
-                    <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/60">Feature</p>
+                    <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-stone-400">EV Profile</p>
                     <p className="font-['Outfit'] text-lg font-semibold">{tabToHeadline(tab)}</p>
                   </div>
                 </div>
-                <div className="rounded-2xl bg-white/95 p-4 text-stone-800">
-                  <p className="text-sm leading-relaxed text-stone-700">{tabToDescription(tab, activeVehicle)}</p>
+                <div className="rounded-2xl bg-stone-800/90 border border-stone-700/60 p-4 text-stone-200">
+                  <p className="text-sm leading-relaxed text-stone-300">{tabToDescription(tab, activeVehicle)}</p>
                 </div>
-                <div className="mt-5 grid grid-cols-2 gap-2">
-                  <HiStat label="Range" value={`${activeVehicle.range_km} km`} />
-                  <HiStat label="Battery" value={`${activeVehicle.battery_kwh} kWh`} />
+                <div className="mt-4 grid grid-cols-2 gap-2">
+                  <HiStat label="Rated Range" value={`${activeVehicle.range_km} km`} />
+                  <HiStat label="Pack Size" value={`${activeVehicle.battery_kwh} kWh`} />
                 </div>
                 <button data-testid="feature-card-cta" onClick={gotoDashboard}
-                  className="mt-5 flex w-full items-center justify-between rounded-2xl bg-white/10 px-4 py-3 text-sm font-semibold transition-colors hover:bg-white/20">
-                  <span>Launch Dashboard</span><ArrowRight size={14} />
+                  className="mt-5 flex w-full items-center justify-between rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-emerald-500 shadow-xs">
+                  <span>Launch Decision Engine</span><ArrowRight size={14} />
                 </button>
               </motion.div>
             </AnimatePresence>
 
-            <div className="mt-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
-              <button onClick={gotoDashboard} className="flex w-full items-center justify-between text-left">
-                <span className="flex items-center gap-2 text-sm font-medium text-stone-800"><Plus size={14} /> ev-accessories</span>
-                <ArrowRight size={14} className="text-stone-400" />
+            <div className="mt-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
+              <button onClick={gotoDashboard} className="flex w-full items-center justify-between text-left group">
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">Live Station Network</p>
+                  <p className="font-['Outfit'] text-sm font-semibold text-stone-900">16 Verified Stations in Bengaluru</p>
+                </div>
+                <div className="grid h-8 w-8 place-items-center rounded-full bg-stone-100 text-stone-600 transition-colors group-hover:bg-emerald-50 group-hover:text-emerald-700">
+                  <ArrowRight size={14} />
+                </div>
               </button>
             </div>
           </div>
@@ -211,37 +220,39 @@ const Home = () => {
 
         <div className="mt-16 flex items-end justify-between">
           <div>
-            <p className="text-xs font-bold uppercase tracking-[0.22em] text-green-700">Feature Highlights</p>
-            <h2 className="mt-1 font-['Outfit'] text-3xl font-semibold tracking-tight sm:text-4xl">Designed for intelligent charging</h2>
+            <p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-700">System Capabilities</p>
+            <h2 className="mt-1 font-['Outfit'] text-3xl font-semibold tracking-tight text-stone-900 sm:text-4xl">Designed for intelligent charging</h2>
           </div>
-          <div className="hidden items-center gap-2 rounded-full border border-stone-200 bg-white px-3 py-1.5 text-xs text-stone-600 sm:flex">
-            <Search size={12} /> Colors
+          <div className="hidden items-center gap-2 rounded-full border border-stone-200/80 bg-white px-3.5 py-1.5 text-xs font-medium text-stone-600 sm:flex shadow-2xs">
+            <Shield size={12} className="text-emerald-600" /> Real-time route optimization
           </div>
         </div>
 
         <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {HIGHLIGHTS.map((h, i) => (
-            <motion.div key={h.title} initial={{ opacity: 0, y: 16 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} transition={{ duration: 0.4, delay: i * 0.06 }}
-              className="rounded-3xl border border-stone-200 bg-white p-6 shadow-sm transition-all hover:-translate-y-1 hover:shadow-md">
-              <span className="grid h-11 w-11 place-items-center rounded-2xl bg-green-50 text-green-700"><h.icon size={18} /></span>
-              <h3 className="mt-4 font-['Outfit'] text-lg font-semibold tracking-tight text-stone-900">{h.title}</h3>
+            <motion.div key={h.title} initial={{ opacity: 0, y: 12 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} transition={{ duration: 0.3, delay: i * 0.05 }}
+              className="rounded-2xl border border-stone-200/80 bg-white p-6 shadow-xs transition-all hover:border-stone-300 hover:shadow-sm">
+              <span className="grid h-10 w-10 place-items-center rounded-xl bg-emerald-50 text-emerald-700"><h.icon size={18} /></span>
+              <h3 className="mt-4 font-['Outfit'] text-base font-semibold tracking-tight text-stone-900">{h.title}</h3>
               <p className="mt-2 text-sm leading-relaxed text-stone-600">{h.body}</p>
             </motion.div>
           ))}
         </div>
 
-        <div className="relative mt-14 overflow-hidden rounded-3xl">
+        <div className="relative mt-14 overflow-hidden rounded-3xl border border-stone-200 shadow-xs">
           <img src={HERO_BG} alt="EV station" className="h-80 w-full object-cover" />
-          <div className="absolute inset-0 bg-gradient-to-r from-stone-900/70 via-stone-900/30 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-r from-stone-950/85 via-stone-950/60 to-transparent" />
           <div className="absolute inset-0 flex items-center p-8 sm:p-12">
             <div className="max-w-xl text-white">
-              <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-white/70">One click to charge</p>
-              <h3 className="mt-2 font-['Outfit'] text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">Charge smarter. Arrive worry-free.</h3>
-              <p className="mt-3 text-sm leading-relaxed text-white/80">
-                Tell VoltRoute your battery and destination — we'll pick the best station and book your slot.
+              <span className="inline-block rounded-full bg-emerald-500/20 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.2em] text-emerald-300 ring-1 ring-emerald-500/30">
+                Instant Slot Reservation
+              </span>
+              <h3 className="mt-3 font-['Outfit'] text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">Charge smarter. Arrive worry-free.</h3>
+              <p className="mt-3 text-sm leading-relaxed text-stone-300">
+                Provide your battery level and destination — VoltRoute calculates reachability, predicts wait times, and reserves your charging bay.
               </p>
               <Button data-testid="cta-find-station" onClick={gotoDashboard}
-                className="mt-5 rounded-full bg-green-600 px-6 py-3 font-semibold text-white hover:bg-green-700">
+                className="mt-6 rounded-full bg-emerald-600 px-6 py-3 font-semibold text-white shadow-sm hover:bg-emerald-700">
                 Find best station <ArrowRight size={14} className="ml-1" />
               </Button>
             </div>
@@ -250,26 +261,24 @@ const Home = () => {
       </section>
 
       <footer className="border-t border-stone-200 py-8 text-center text-xs text-stone-500">
-        © 2026 VoltRoute — Smart EV Decision Engine
+        © 2026 VoltRoute — Smart EV Decision Engine · Bengaluru Network
       </footer>
     </main>
   );
 };
 
-const FloatingBadge = ({ style, label, value, delay = 0 }) => (
-  <motion.div initial={{ opacity: 0, y: 16, scale: 0.9 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: 0.45, delay }} style={style} className="absolute">
-    <motion.div animate={{ y: [0, -6, 0] }} transition={{ repeat: Infinity, duration: 4, ease: "easeInOut", delay }}
-      className="rounded-2xl bg-stone-900/90 px-3 py-2 font-['Outfit'] text-white shadow-lg ring-1 ring-white/10 backdrop-blur">
-      <p className="text-[9px] font-bold uppercase tracking-[0.2em] text-white/60">{label}</p>
-      <p className="text-sm font-semibold">{value}</p>
-    </motion.div>
-  </motion.div>
+const SpecItem = ({ label, value, sub }) => (
+  <div className="rounded-xl bg-stone-50/80 p-2.5 sm:p-3">
+    <p className="text-[10px] font-semibold uppercase tracking-wider text-stone-500">{label}</p>
+    <p className="font-['Outfit'] text-base font-bold text-stone-900 sm:text-lg">{value}</p>
+    {sub && <p className="text-[10px] text-stone-400">{sub}</p>}
+  </div>
 );
 
 const HiStat = ({ label, value }) => (
-  <div className="rounded-xl bg-white/5 p-3 ring-1 ring-white/10">
-    <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/60">{label}</p>
-    <p className="font-['Outfit'] text-lg font-semibold text-white">{value}</p>
+  <div className="rounded-xl bg-stone-800 p-3 border border-stone-700/60">
+    <p className="text-[10px] font-semibold uppercase tracking-wider text-stone-400">{label}</p>
+    <p className="font-['Outfit'] text-base font-bold text-white sm:text-lg">{value}</p>
   </div>
 );
 
