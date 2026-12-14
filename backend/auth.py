@@ -1,0 +1,427 @@
+"""Google Sign-In verification, user JWT session management, and dependencies."""
+import json
+import os
+import secrets
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional
+
+import jwt
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from google.auth.transport import requests as google_requests
+from google.oauth2 import id_token as google_id_token
+from pydantic import BaseModel, Field
+
+import re
+import uuid
+
+from admin import LoginRateLimiter, _client_ip
+from db import DEFAULT_NOTIFICATION_PREFS, get_conn, hash_password, verify_password
+
+auth_router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+JWT_ALGORITHM = "HS256"
+USER_COOKIE_NAME = "voltroute_user_session"
+_EPHEMERAL_USER_JWT_SECRET = secrets.token_hex(32)
+_GOOGLE_REQUEST_ADAPTER = google_requests.Request()
+
+google_auth_rate_limiter = LoginRateLimiter(max_attempts=15, window_sec=60, lockout_sec=60)
+
+
+def _user_jwt_secret() -> str:
+    env_secret = os.environ.get("JWT_SECRET", "").strip()
+    return env_secret if env_secret else _EPHEMERAL_USER_JWT_SECRET
+
+
+def _jwt_expire_hours() -> int:
+    try:
+        return max(1, int(os.environ.get("JWT_EXPIRE_HOURS", "24")))
+    except ValueError:
+        return 24
+
+
+def _allowed_google_client_ids() -> set[str]:
+    ids: set[str] = set()
+    for env_key in ("GOOGLE_CLIENT_ID_WEB", "GOOGLE_CLIENT_ID_ANDROID"):
+        raw = os.environ.get(env_key, "")
+        for part in raw.split(","):
+            val = part.strip()
+            if val:
+                ids.add(val)
+    return ids
+
+
+def serialize_user(row: Any) -> dict[str, Any]:
+    d = dict(row)
+    prefs = DEFAULT_NOTIFICATION_PREFS.copy()
+    raw_prefs = d.get("notification_prefs")
+    if isinstance(raw_prefs, str) and raw_prefs.strip():
+        try:
+            parsed = json.loads(raw_prefs)
+            if isinstance(parsed, dict):
+                prefs.update({k: bool(v) for k, v in parsed.items()})
+        except Exception:
+            pass
+    return {
+        "id": d["id"],
+        "email": d.get("email"),
+        "name": d.get("name"),
+        "picture_url": d.get("picture_url"),
+        "phone": d.get("phone"),
+        "phone_verified": bool(d.get("phone_verified")),
+        "role": d.get("role") or "driver",
+        "jwt_role": "user",
+        "created_at": d.get("created_at"),
+        "last_login": d.get("last_login"),
+        "is_blocked": bool(d.get("is_blocked") or d.get("blocked")),
+        "language": d.get("language") or "en",
+        "notification_prefs": prefs,
+    }
+
+
+def _create_user_token(user_row: dict[str, Any]) -> tuple[str, str, int]:
+    hours = _jwt_expire_hours()
+    now = datetime.now(timezone.utc)
+    exp = now + timedelta(hours=hours)
+    payload = {
+        "sub": user_row["id"],
+        "role": "user",
+        "user_role": user_row.get("role") or "driver",
+        "google_sub": user_row.get("google_sub"),
+        "scope": "user",
+        "iat": int(now.timestamp()),
+        "exp": int(exp.timestamp()),
+    }
+    token = jwt.encode(payload, _user_jwt_secret(), algorithm=JWT_ALGORITHM)
+    return token, exp.isoformat(), hours * 3600
+
+
+def _extract_user_jwt(request: Request, authorization: Optional[str]) -> Optional[str]:
+    if authorization and authorization.lower().startswith("bearer "):
+        tok = authorization[7:].strip()
+        if tok:
+            return tok
+    cookie_tok = request.cookies.get(USER_COOKIE_NAME)
+    if cookie_tok and cookie_tok.strip():
+        return cookie_tok.strip()
+    return None
+
+
+def get_current_user(
+    request: Request,
+    authorization: Optional[str] = Header(default=None),
+) -> dict[str, Any]:
+    token = _extract_user_jwt(request, authorization)
+    if not token:
+        raise HTTPException(status_code=401, detail="Sign in with Google required")
+    try:
+        payload = jwt.decode(token, _user_jwt_secret(), algorithms=[JWT_ALGORITHM])
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="Invalid authentication token")
+
+    if payload.get("scope") != "user" or payload.get("role") != "user":
+        raise HTTPException(status_code=401, detail="Invalid user token scope")
+
+    user_id = payload.get("sub")
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM users WHERE id = ? AND is_deleted = 0",
+            (user_id,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=401, detail="User account not found")
+    if row["is_blocked"] or row["blocked"]:
+        raise HTTPException(status_code=403, detail="Your account has been suspended by an administrator.")
+    return serialize_user(row)
+
+
+class GoogleAuthRequest(BaseModel):
+    id_token: str = Field(..., min_length=20, max_length=10000)
+
+
+@auth_router.post("/google")
+def google_sign_in(body: GoogleAuthRequest, request: Request, response: Response):
+    ip = _client_ip(request)
+    google_auth_rate_limiter.check_allowed(ip)
+
+    allowed_ids = _allowed_google_client_ids()
+    if not allowed_ids:
+        raise HTTPException(
+            status_code=503,
+            detail="Google OAuth client IDs are not configured on the backend.",
+        )
+
+    try:
+        idinfo = google_id_token.verify_oauth2_token(body.id_token, _GOOGLE_REQUEST_ADAPTER)
+    except Exception:
+        google_auth_rate_limiter.record_failure(ip)
+        raise HTTPException(status_code=401, detail="Invalid or expired Google ID token")
+
+    issuer = idinfo.get("iss")
+    aud = idinfo.get("aud")
+    email_verified = idinfo.get("email_verified")
+    google_sub = idinfo.get("sub")
+    email = (idinfo.get("email") or "").strip().lower()
+
+    if issuer not in ("accounts.google.com", "https://accounts.google.com"):
+        google_auth_rate_limiter.record_failure(ip)
+        raise HTTPException(status_code=401, detail="Invalid Google token issuer")
+
+    if aud not in allowed_ids:
+        google_auth_rate_limiter.record_failure(ip)
+        raise HTTPException(status_code=401, detail="Google token audience mismatch")
+
+    if email_verified is not True:
+        google_auth_rate_limiter.record_failure(ip)
+        raise HTTPException(status_code=401, detail="Google account email must be verified")
+
+    if not google_sub or not email:
+        google_auth_rate_limiter.record_failure(ip)
+        raise HTTPException(status_code=401, detail="Incomplete Google identity claims")
+
+    google_name = (idinfo.get("name") or email.split("@")[0]).strip() or "EV Driver"
+    google_pic = (idinfo.get("picture") or "").strip() or None
+    now = datetime.now(timezone.utc).isoformat()
+
+    with get_conn() as conn:
+        existing = conn.execute(
+            "SELECT * FROM users WHERE google_sub = ?",
+            (google_sub,),
+        ).fetchone()
+
+        if existing:
+            if existing["is_blocked"] or existing["blocked"]:
+                raise HTTPException(status_code=403, detail="Your account has been suspended by an administrator.")
+            conn.execute(
+                """
+                UPDATE users
+                SET email = ?, name = COALESCE(NULLIF(name, ''), ?),
+                    picture_url = COALESCE(?, picture_url),
+                    last_login = ?, last_seen_at = ?
+                WHERE id = ?
+                """,
+                (email, google_name, google_pic, now, now, existing["id"]),
+            )
+            user_row = dict(conn.execute("SELECT * FROM users WHERE id = ?", (existing["id"],)).fetchone())
+        else:
+            user_id = f"USR-{uuid.uuid4().hex[:12].upper()}"
+            conn.execute(
+                """
+                INSERT INTO users (
+                    id, driver_token, google_sub, email, name, picture_url,
+                    phone_verified, role, created_at, last_login, last_seen_at,
+                    is_blocked, blocked, language, notification_prefs, is_deleted
+                ) VALUES (?, ?, ?, ?, ?, ?, 0, 'driver', ?, ?, ?, 0, 0, 'en', ?, 0)
+                """,
+                (
+                    user_id,
+                    user_id,
+                    google_sub,
+                    email,
+                    google_name,
+                    google_pic,
+                    now,
+                    now,
+                    now,
+                    json.dumps(DEFAULT_NOTIFICATION_PREFS),
+                ),
+            )
+            user_row = dict(conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone())
+
+    google_auth_rate_limiter.clear(ip)
+    token, exp_iso, max_age = _create_user_token(user_row)
+    is_https = bool(os.environ.get("VERCEL") or request.url.scheme == "https")
+    response.set_cookie(
+        key=USER_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        secure=is_https,
+        samesite="lax",
+        max_age=max_age,
+        path="/",
+    )
+
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_at": exp_iso,
+        "expires_in_seconds": max_age,
+        "user": serialize_user(user_row),
+    }
+
+
+@auth_router.get("/me")
+def auth_me(user: dict[str, Any] = Depends(get_current_user)):
+    return user
+
+
+@auth_router.post("/logout")
+def auth_logout(response: Response):
+    response.delete_cookie(key=USER_COOKIE_NAME, path="/")
+    return {"ok": True}
+
+
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+email_auth_rate_limiter = LoginRateLimiter(max_attempts=8, window_sec=60, lockout_sec=120)
+
+
+class EmailRegisterRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=80)
+    email: str = Field(..., min_length=5, max_length=160)
+    password: str = Field(..., min_length=8, max_length=128)
+    phone: Optional[str] = Field(None, max_length=20)
+
+
+class EmailLoginRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=160)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=160)
+
+
+def _issue_user_auth_response(user_row: dict[str, Any], request: Request, response: Response) -> dict[str, Any]:
+    token, exp_iso, max_age = _create_user_token(user_row)
+    is_https = bool(os.environ.get("VERCEL") or request.url.scheme == "https")
+    response.set_cookie(
+        key=USER_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        secure=is_https,
+        samesite="lax",
+        max_age=max_age,
+        path="/",
+    )
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_at": exp_iso,
+        "expires_in_seconds": max_age,
+        "user": serialize_user(user_row),
+    }
+
+
+@auth_router.post("/register")
+def email_register(body: EmailRegisterRequest, request: Request, response: Response):
+    ip = _client_ip(request)
+    email_auth_rate_limiter.check_allowed(ip)
+
+    email = body.email.strip().lower()
+    if not EMAIL_RE.match(email):
+        raise HTTPException(status_code=422, detail="Enter a valid email address")
+
+    name = body.name.strip()
+    if len(name) < 2:
+        raise HTTPException(status_code=422, detail="Name must be at least 2 characters")
+
+    if len(body.password.strip()) < 8:
+        raise HTTPException(status_code=422, detail="Password must be at least 8 characters")
+
+    clean_phone: Optional[str] = None
+    if body.phone and body.phone.strip():
+        digits = re.sub(r"\D", "", body.phone)
+        if len(digits) < 10 or len(digits) > 15:
+            raise HTTPException(status_code=422, detail="Phone number must have 10 to 15 digits")
+        clean_phone = body.phone.strip()
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    uid = str(uuid.uuid4())
+    drv_tok = f"drv_{uuid.uuid4().hex[:16]}"
+    pw_hash = hash_password(body.password)
+
+    with get_conn() as conn:
+        existing = conn.execute(
+            "SELECT * FROM users WHERE LOWER(email) = LOWER(?) AND is_deleted = 0",
+            (email,),
+        ).fetchone()
+        if existing:
+            if existing["google_sub"] and not existing["password_hash"]:
+                raise HTTPException(
+                    status_code=409,
+                    detail="This email uses Google Sign-In. Please continue with Google.",
+                )
+            raise HTTPException(status_code=409, detail="An account with this email already exists")
+
+        conn.execute(
+            """
+            INSERT INTO users (
+                id, driver_token, google_sub, email, password_hash, name, picture_url,
+                phone, phone_verified, role, created_at, last_login, last_seen_at,
+                language, notification_prefs
+            ) VALUES (?, ?, NULL, ?, ?, ?, NULL, ?, 0, 'driver', ?, ?, ?, 'en', ?)
+            """,
+            (
+                uid,
+                drv_tok,
+                email,
+                pw_hash,
+                name,
+                clean_phone,
+                now_iso,
+                now_iso,
+                now_iso,
+                json.dumps(DEFAULT_NOTIFICATION_PREFS),
+            ),
+        )
+        created = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+        user_row = dict(created)
+
+    email_auth_rate_limiter.clear(ip)
+    return _issue_user_auth_response(user_row, request, response)
+
+
+@auth_router.post("/login")
+def email_login(body: EmailLoginRequest, request: Request, response: Response):
+    ip = _client_ip(request)
+    email_auth_rate_limiter.check_allowed(ip)
+
+    email = body.email.strip().lower()
+    if not EMAIL_RE.match(email):
+        raise HTTPException(status_code=422, detail="Enter a valid email address")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM users WHERE LOWER(email) = LOWER(?) AND is_deleted = 0",
+            (email,),
+        ).fetchone()
+        if not row or not row["password_hash"]:
+            email_auth_rate_limiter.record_failure(ip)
+            raise HTTPException(status_code=401, detail="Invalid email or password")
+
+        if not verify_password(body.password, row["password_hash"]):
+            email_auth_rate_limiter.record_failure(ip)
+            raise HTTPException(status_code=401, detail="Invalid email or password")
+
+        if row["is_blocked"] or row["blocked"]:
+            raise HTTPException(status_code=403, detail="Your account has been suspended by an administrator.")
+
+        conn.execute(
+            "UPDATE users SET last_login = ?, last_seen_at = ? WHERE id = ?",
+            (now_iso, now_iso, row["id"]),
+        )
+        refreshed = conn.execute("SELECT * FROM users WHERE id = ?", (row["id"],)).fetchone()
+        user_row = dict(refreshed)
+
+    email_auth_rate_limiter.clear(ip)
+    return _issue_user_auth_response(user_row, request, response)
+
+
+@auth_router.post("/forgot-password")
+def forgot_password(body: ForgotPasswordRequest, request: Request):
+    ip = _client_ip(request)
+    email_auth_rate_limiter.check_allowed(ip)
+
+    email = body.email.strip().lower()
+    if not EMAIL_RE.match(email):
+        raise HTTPException(status_code=422, detail="Enter a valid email address")
+
+    # TODO: Integrate an email/OTP delivery provider (SMTP/Resend) and signed reset tokens.
+    return {
+        "ok": True,
+        "status": "todo",
+        "message": "Password reset email delivery is not configured yet (TODO: email service). Please sign in with Google or contact support.",
+    }

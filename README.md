@@ -30,6 +30,7 @@ Electric vehicle adoption frequently encounters three bottlenecks:
 - **Simulated Bay Reservation & WhatsApp Confirmation**: Reserve a charging bay with departure estimation and instant sharing of booking details.
 - **Interactive Map & Live Telemetry**: Leaflet map integration centered on Bengaluru with visual color-coded markers (available, low-battery emergency, and top match gold ring).
 - **Network Charging Pattern Analytics**: Built-in visual analytics dashboard parsing 1,300+ historical charging sessions (`ev_charging_patterns.csv`) to show time-of-day demand spikes, charger type shares, and average power throughput.
+- **Be a Mobile-Station (P2P Host Charging)**: Home owners, local shops, restaurants, and highway dhabas can register their EV charger with safety checks, IST open hours, and UPI payouts. Drivers see open hosts alongside public stations, benefit from Last-Resort Rescue routing when public chargers are out of range, request slots (with a 2-minute host accept/decline flow), pay via `upi://pay` deep links, and rate hosts.
 
 ---
 
@@ -62,6 +63,9 @@ VOLT-ROUTE/
 │   ├── data/
 │   │   └── ev_charging_patterns.csv   # Historical charging session dataset
 │   ├── .env                           # Backend environment variables
+│   ├── .env.example                   # Template including Admin & seeding env vars
+│   ├── admin.py                       # Admin Panel router, JWT, rate limiter, audit logs & analytics
+│   ├── db.py                          # SQLite schema, safe migrations, settings & demo seeding
 │   ├── requirements.txt               # Python package dependencies
 │   └── server.py                      # FastAPI engine, scoring algorithm, and REST API
 ├── frontend/
@@ -69,6 +73,7 @@ VOLT-ROUTE/
 │   │   ├── index.html                 # HTML entry point with metadata
 │   │   └── favicon.ico
 │   ├── src/
+│   │   ├── admin/                     # Protected Admin Panel pages (/admin/*)
 │   │   ├── components/
 │   │   │   ├── ui/                    # Accessible UI primitives (button, dialog, slider, etc.)
 │   │   │   ├── AnalyticsWidget.js     # Fleet analytics Recharts widget
@@ -122,12 +127,18 @@ pip install -r requirements.txt
 
 # Configure environment variables
 # Copy or create backend/.env:
-cat <<EOF > .env
+```bash
 PORT=8000
-CORS_ORIGINS=http://localhost:3000,http://localhost:3005,http://127.0.0.1:3000,http://127.0.0.1:3005,*
+CORS_ORIGINS=http://localhost:3000,http://localhost:3005,http://127.0.0.1:3000,http://127.0.0.1:3005
 GROQ_MODEL=llama-3.3-70b-versatile
 # GROQ_API_KEY=your_groq_api_key_here (optional, heuristic fallback active if empty)
-EOF
+REQUIRE_HOST_APPROVAL=true
+DEMO_SEED=true
+# Bootstraps the first super_admin only when admins table is empty (use strong values!):
+ADMIN_EMAIL=admin@yourdomain.com
+ADMIN_PASSWORD=REPLACE_WITH_STRONG_PASSWORD
+ADMIN_JWT_SECRET=REPLACE_WITH_RANDOM_64_CHAR_HEX_SECRET
+```
 
 # Start backend server
 uvicorn server:app --host 127.0.0.1 --port 8000 --reload
@@ -164,16 +175,54 @@ The web application will open at `http://localhost:3005`.
 
 ## 6. Available API Endpoints
 
+### Auth & Profile API (`/api/auth/*`, `/api/profile/*` — Google OAuth + User JWT)
+
+- `POST /api/auth/google`: Verify Google ID token server-side (`google-auth`), find-or-create user by `google_sub`, return `role="user"` JWT + set `httpOnly` session cookie.
+- `GET /api/auth/me`, `POST /api/auth/logout`: Current authenticated user profile & sign-out.
+- `GET` / `PATCH` / `DELETE /api/profile`: View/edit profile, language & notifications, or delete & anonymize account.
+- `GET` / `POST` / `PATCH` / `DELETE /api/profile/vehicles`: Manage saved EVs and default vehicle (prefills Dashboard).
+- `GET /api/profile/{bookings|sessions|stats|hosts|earnings}`: Personal booking/session history, estimated CO₂ saved (`kWh × 0.7 kg/kWh`), owned Mobile-Stations, and host UPI earnings breakdown.
+
+### Core Driver & Host API
+
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/api/` | Health check & station catalog count |
-| `GET` | `/api/stations` | Query stations enriched with travel distance, queue times, and ratings |
-| `POST` | `/api/recommend` | Main decision engine: scores stations according to SoC, range, and emergency state |
+| `GET` | `/api/stations` | Query merged public + open host stations enriched with cost, range & tags |
+| `POST` | `/api/recommend` | Decision engine: scores stations with cost, trust, rescue & emergency mode |
 | `POST` | `/api/explain` | Natural language explanation via Groq LLM (or heuristic engine fallback) |
-| `POST` | `/api/book-slot` | Reserve a charging slot and allocate bay |
-| `GET` | `/api/bookings` | List session reservations |
-| `DELETE` | `/api/bookings/{id}` | Cancel reservation |
+| `POST` | `/api/book-slot` | Book public bay or send 2-min request to a host station (`409` if busy) |
+| `GET` | `/api/bookings` | List authenticated driver's reservations (reveals host phone after accept) |
+| `GET` | `/api/bookings/{id}` | Poll single booking status (driver or owning host) |
+| `DELETE` | `/api/bookings/{id}` | Cancel reservation and release allocated bay |
+| `POST` | `/api/host/register` | Register a new Mobile-Station host charger with safety validation |
+| `POST` | `/api/host/login` | Sign into an existing host station using Station ID + phone |
+| `GET` / `PATCH` | `/api/host/{id}` | Host dashboard data & update price, IST hours, or status (`available`/`busy`/`paused`) |
+| `GET` | `/api/host/{id}/requests` | List incoming driver requests with 2-minute countdown & auto-expiry |
+| `POST` | `/api/bookings/{id}/accept` | Host accepts request (creates charging session & reveals phone) |
+| `POST` | `/api/bookings/{id}/decline` | Host declines request and frees slot |
+| `POST` | `/api/sessions/{id}/start` | Host starts charging session |
+| `POST` | `/api/sessions/{id}/complete` | Host completes session with `kwh_delivered` and computes bill |
+| `GET` | `/api/sessions/{id}/pay` | Generate `upi://pay` deep link for completed session |
+| `POST` | `/api/stations/{id}/rate` | Submit 1–5 star rating and comment |
+| `POST` | `/api/stations/{id}/report` | Driver report about a host/station issue |
 | `GET` | `/api/analytics` | Aggregate fleet charging patterns from historical session data |
+
+### Admin Panel API (`/api/admin/*` — JWT Bearer Auth)
+
+All `/api/admin/*` routes (except `POST /api/admin/login`, rate-limited 5 attempts/min per IP) require an 8-hour JWT with role `super_admin` or `moderator`:
+
+- `POST /api/admin/login`, `GET /api/admin/me`: Authenticate and inspect current admin role.
+- `GET /api/admin/stats`, `GET /api/admin/analytics`, `GET /api/admin/map-stations`: KPIs, live feed, Recharts series, heat points & network map.
+- `GET /api/admin/hosts`, `GET /api/admin/hosts/{id}`, `POST /api/admin/hosts/{id}/{verify|reject|suspend|unsuspend|request-info}`, `PATCH /api/admin/hosts/{id}`: Host moderation queue, price/kW caps, safety checklists & status control.
+- `GET/POST/PATCH/DELETE /api/admin/stations`: Public station catalog management (`DELETE` requires `super_admin`).
+- `GET /api/admin/bookings`, `GET /api/admin/sessions`, `POST /api/admin/bookings/{id}/force-cancel`, `POST /api/admin/sessions/{id}/force-complete`: Filterable ledgers (booked vs walk-in) and intervention actions.
+- `GET /api/admin/ratings`, `DELETE /api/admin/ratings/{id}`, `GET /api/admin/reports`, `POST /api/admin/reports/{id}/action`: Ratings/comments moderation & safety report actions (`dismiss`, `warn`, `suspend`, `delete_comment`).
+- `GET /api/admin/users`, `GET /api/admin/users/{token}/bookings`, `POST /api/admin/users/{token}/{block|unblock}`: Driver account inspection & suspension.
+- `GET/PATCH /api/admin/settings` (`super_admin` only): Configure fee %, max 15A home kW, request expiry, emergency threshold & scoring weights.
+- `GET /api/admin/audit-logs`, `GET/POST/DELETE /api/admin/admins` (`super_admin` only), `GET /api/admin/export/{bookings|sessions|hosts}.csv`: Full audit trail, role management & CSV export.
+
+> **Admin UI Route:** Visit `/admin` directly in the browser (intentionally omitted from the public navbar). Before starting the backend in production, set strong values for `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and `ADMIN_JWT_SECRET` in `backend/.env`.
 
 ---
 
@@ -201,10 +250,22 @@ Where:
 
 ---
 
-## 8. Deployment
+## 8. Deployment, Map & EV Data Sources, & Flutter App
 
-- **Production Frontend**: Deployed on Vercel at [https://ev-smart-charging.vercel.app](https://ev-smart-charging.vercel.app)
-- **Production Backend**: Configured for ASGI containers (e.g. Render, Railway, AWS ECS, GCP Cloud Run) via Uvicorn.
+- **Production Deployment (Vercel Services):** [https://volt-route.vercel.app](https://volt-route.vercel.app) serves both the responsive React frontend, direct Android APK downloads (`/downloads/voltroute-app.apk` & `/downloads/voltroute-armv7.apk`), and the FastAPI backend (`/api/*`) backed by **Supabase PostgreSQL** (`backend/supabase_schema.sql`).
+- **Maps (OpenStreetMap + Leaflet):** Both Web (`react-leaflet`) and Flutter (`flutter_map`) render OpenStreetMap tiles (`tile.openstreetmap.org`, plus `tile.openstreetmap.de` fallback on mobile) with zero paid tile API key required.
+- **EV Station Data Sources:** Combines live real-world EV chargers (OpenStreetMap Nominatim `osm_live` out of the box, or Google Places API New when `GOOGLE_MAPS_API_KEY` is set in `backend/.env`) with Pan-India MVP public hubs and peer-to-peer Mobile-Station hosts across **Bengaluru, Bhopal, Indore, Mumbai, Hyderabad, Pune, Chennai, and Delhi NCR**.
+- **Flutter App (`flutter_app/`):** Cross-platform Flutter client matching the web UI/UX (`Outfit` + `Manrope`, `flutter_map`, `fl_chart`, UPI deep-linking, GPS, city geocoding via `GET /api/geocode`, OBD-II BLE/Wi-Fi support, and driver flows), pointed at `https://volt-route.vercel.app/api` by default:
+
+```bash
+cd flutter_app
+flutter pub get
+flutter run --dart-define=GOOGLE_WEB_CLIENT_ID=YOUR_WEB_CLIENT_ID.apps.googleusercontent.com
+# Override API URL for local backend:
+flutter run --dart-define=API_BASE_URL=http://127.0.0.1:8000/api --dart-define=GOOGLE_WEB_CLIENT_ID=YOUR_WEB_CLIENT_ID.apps.googleusercontent.com
+```
+
+Android package ID: `com.voltroute.voltroute_app` (register an Android OAuth 2.0 Client ID with your keystore SHA-1 in Google Cloud Console alongside the Web client ID passed as `GOOGLE_WEB_CLIENT_ID`).
 
 ---
 

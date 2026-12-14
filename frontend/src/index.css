@@ -5,8 +5,9 @@
 @tailwind components;
 @tailwind utilities;
 
-body {
+html, body {
   margin: 0;
+  overflow-x: hidden;
   font-family: 'Manrope', ui-sans-serif, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -53,7 +54,9 @@ body {
   display: flex; align-items: center; justify-content: center;
   color: white; font-weight: 700; font-family: 'Outfit', sans-serif; font-size: 13px;
 }
-.ev-marker-normal { background: #16a34a; }
+.ev-marker-normal { background: #2563eb; }
+.ev-marker-public { background: #2563eb; }
+.ev-marker-host { background: #ea580c; }
 .ev-marker-emergency { background: #ef4444; }
 .ev-marker-best {
   background: linear-gradient(135deg, #16a34a, #065f46);

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import { ArrowRight, Battery, Gauge, Shield, Cpu, Zap, Sparkles, Navigation, Plus, Car, Search, CircleDot } from "lucide-react";
+import { ArrowRight, Battery, Gauge, Shield, Cpu, Zap, Sparkles, Navigation, Plus, Car, Search, CircleDot, Download, Smartphone } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -63,11 +64,11 @@ const Home = () => {
   const gotoDashboard = () => navigate("/dashboard");
 
   return (
-    <main data-testid="home-page" className="relative">
+    <main data-testid="home-page" className="relative w-full overflow-x-clip">
       <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[700px] bg-gradient-to-b from-green-50/70 via-stone-50 to-stone-50" />
 
-      <section className="mx-auto max-w-7xl px-6 pb-6 pt-10">
-        <div className="flex flex-wrap items-end justify-between gap-6">
+      <section className="mx-auto max-w-7xl px-4 pb-6 pt-5 sm:px-6 sm:pt-10">
+        <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between sm:gap-6">
           <div className="min-w-0 flex-1">
             <AnimatePresence mode="wait">
               <motion.h1
@@ -84,11 +85,11 @@ const Home = () => {
             <p className="mt-3 text-sm text-stone-500">{activeVehicle.model} · {activeVehicle.year}</p>
           </div>
 
-          <div className="flex flex-wrap gap-2 rounded-full border border-stone-200 bg-white p-1.5 shadow-sm">
+          <div className="flex w-full gap-1.5 overflow-x-auto rounded-2xl border border-stone-200 bg-white p-1.5 shadow-sm sm:w-auto sm:flex-wrap sm:rounded-full sm:gap-2">
             {[...BRANDS, "Custom"].map((b) => {
               const active = activeBrand === b;
               return (
-                <button key={b} data-testid={`brand-${b.toLowerCase()}`} onClick={() => selectBrand(b)} className="relative rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors">
+                <button key={b} data-testid={`brand-${b.toLowerCase()}`} onClick={() => selectBrand(b)} className="relative shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors sm:text-sm">
                   {active && <motion.span layoutId="brand-pill" transition={{ type: "spring", stiffness: 380, damping: 30 }} className="absolute inset-0 rounded-full bg-stone-900" />}
                   <span className={`relative z-10 ${active ? "text-white" : "text-stone-700 hover:text-stone-900"}`}>{b}</span>
                 </button>
@@ -97,9 +98,9 @@ const Home = () => {
           </div>
         </div>
 
-        <div className="mt-10 grid gap-5 lg:grid-cols-12">
-          <div className="lg:col-span-2">
-            <div className="flex flex-row gap-2 overflow-x-auto lg:sticky lg:top-24 lg:flex-col">
+        <div className="mt-8 grid grid-cols-1 gap-5 lg:mt-10 lg:grid-cols-12">
+          <div className="min-w-0 lg:col-span-2">
+            <div className="flex w-full flex-row gap-2 overflow-x-auto pb-1 lg:sticky lg:top-24 lg:flex-col">
               {TABS.map(({ id, label, icon: Ic }) => {
                 const active = tab === id;
                 return (
@@ -112,20 +113,20 @@ const Home = () => {
             </div>
           </div>
 
-          <div className="lg:col-span-7">
+          <div className="min-w-0 lg:col-span-7">
             <motion.div key={activeVehicle.id} initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}
-              className="relative overflow-hidden rounded-3xl border border-stone-200 bg-gradient-to-br from-white via-stone-50 to-green-50 p-8 shadow-sm" style={{ minHeight: 380 }}>
+              className="relative overflow-hidden rounded-3xl border border-stone-200 bg-gradient-to-br from-white via-stone-50 to-green-50 p-5 shadow-sm sm:p-8 sm:min-h-[380px]">
               <div aria-hidden className="absolute inset-0 opacity-60 mix-blend-multiply" style={{ backgroundImage: `url(${ABSTRACT})`, backgroundSize: "cover", backgroundPosition: "center" }} />
               <div aria-hidden className="absolute inset-0 bg-gradient-to-br from-white/80 via-white/60 to-transparent" />
-              <div aria-hidden className="absolute left-1/2 top-1/2 h-[520px] w-[520px] -translate-x-1/2 -translate-y-1/2 rounded-full blur-3xl"
+              <div aria-hidden className="absolute left-1/2 top-1/2 h-[280px] w-[280px] -translate-x-1/2 -translate-y-1/2 rounded-full blur-3xl sm:h-[520px] sm:w-[520px]"
                 style={{ background: `radial-gradient(closest-side, ${activeVehicle.color}33, transparent)` }} />
 
-              <div className="relative flex min-h-[220px] flex-col items-center justify-center text-center">
+              <div className="relative flex min-h-[190px] flex-col items-center justify-center text-center sm:min-h-[220px]">
                 <span className="rounded-full bg-stone-900/5 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.25em] text-stone-600 backdrop-blur-xs">
                   {activeVehicle.year} Edition · {activeVehicle.brand}
                 </span>
                 <motion.p key={activeVehicle.id + "-n"} initial={{ scale: 0.96, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ duration: 0.4 }}
-                  className="mt-3 font-['Outfit'] text-4xl font-bold leading-tight tracking-tight text-stone-900 sm:text-5xl lg:text-6xl">
+                  className="mt-3 break-words font-['Outfit'] text-3xl font-bold leading-tight tracking-tight text-stone-900 sm:text-5xl lg:text-6xl">
                   {activeVehicle.model}
                 </motion.p>
                 <p className="mt-3 max-w-lg text-sm text-stone-600 leading-relaxed">
@@ -179,10 +180,10 @@ const Home = () => {
             )}
           </div>
 
-          <div className="lg:col-span-3">
+          <div className="min-w-0 lg:col-span-3">
             <AnimatePresence mode="wait">
               <motion.div key={tab} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.25 }} className="rounded-3xl bg-stone-900 p-6 text-white shadow-md">
+                transition={{ duration: 0.25 }} className="min-w-0 rounded-3xl bg-stone-900 p-5 text-white shadow-md sm:p-6">
                 <div className="mb-4 flex items-center gap-2.5">
                   <span className="grid h-9 w-9 place-items-center rounded-xl bg-white/10 text-emerald-400"><Sparkles size={16} /></span>
                   <div className="leading-tight">
@@ -208,7 +209,7 @@ const Home = () => {
               <button onClick={gotoDashboard} className="flex w-full items-center justify-between text-left group">
                 <div>
                   <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">Live Station Network</p>
-                  <p className="font-['Outfit'] text-sm font-semibold text-stone-900">16 Verified Stations in Bengaluru</p>
+                  <p className="font-['Outfit'] text-sm font-semibold text-stone-900">Pan-India · Real + Host Stations</p>
                 </div>
                 <div className="grid h-8 w-8 place-items-center rounded-full bg-stone-100 text-stone-600 transition-colors group-hover:bg-emerald-50 group-hover:text-emerald-700">
                   <ArrowRight size={14} />
@@ -239,29 +240,85 @@ const Home = () => {
           ))}
         </div>
 
-        <div className="relative mt-14 overflow-hidden rounded-3xl border border-stone-200 shadow-xs">
-          <img src={HERO_BG} alt="EV station" className="h-80 w-full object-cover" />
-          <div className="absolute inset-0 bg-gradient-to-r from-stone-950/85 via-stone-950/60 to-transparent" />
-          <div className="absolute inset-0 flex items-center p-8 sm:p-12">
+        <div className="relative mt-10 flex min-h-[340px] items-center overflow-hidden rounded-3xl border border-stone-200 shadow-xs sm:mt-14 sm:min-h-[320px]">
+          <img src={HERO_BG} alt="EV station" className="absolute inset-0 h-full w-full object-cover" />
+          <div className="absolute inset-0 bg-gradient-to-r from-stone-950/90 via-stone-950/70 to-stone-950/30" />
+          <div className="relative z-10 w-full p-6 sm:p-12">
             <div className="max-w-xl text-white">
               <span className="inline-block rounded-full bg-emerald-500/20 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.2em] text-emerald-300 ring-1 ring-emerald-500/30">
                 Instant Slot Reservation
               </span>
-              <h3 className="mt-3 font-['Outfit'] text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">Charge smarter. Arrive worry-free.</h3>
+              <h3 className="mt-3 font-['Outfit'] text-2xl font-semibold leading-tight tracking-tight sm:text-4xl">Charge smarter. Arrive worry-free.</h3>
               <p className="mt-3 text-sm leading-relaxed text-stone-300">
                 Provide your battery level and destination — VoltRoute calculates reachability, predicts wait times, and reserves your charging bay.
               </p>
-              <Button data-testid="cta-find-station" onClick={gotoDashboard}
-                className="mt-6 rounded-full bg-emerald-600 px-6 py-3 font-semibold text-white shadow-sm hover:bg-emerald-700">
-                Find best station <ArrowRight size={14} className="ml-1" />
-              </Button>
+              <div className="mt-6 flex flex-wrap gap-3">
+                <Button data-testid="cta-find-station" onClick={gotoDashboard}
+                  className="rounded-full bg-emerald-600 px-6 py-3 font-semibold text-white shadow-sm hover:bg-emerald-700">
+                  Find best station <ArrowRight size={14} className="ml-1" />
+                </Button>
+                <Button data-testid="cta-be-host" variant="outline" onClick={() => navigate("/host")}
+                  className="rounded-full border-white/30 bg-white/10 px-6 py-3 font-semibold text-white backdrop-blur-xs hover:bg-white/20 hover:text-white">
+                  Be a Mobile-Station <Zap size={14} className="ml-1 text-amber-300" />
+                </Button>
+                <a
+                  href="/downloads/voltroute-app.apk"
+                  download="VoltRoute-App.apk"
+                  data-testid="cta-download-apk"
+                  onClick={() => toast.success("Downloading VoltRoute Android App (20.2 MB)…")}
+                  className="inline-flex items-center gap-2 rounded-full border border-emerald-400/40 bg-emerald-500/20 px-5 py-2.5 text-sm font-semibold text-emerald-100 backdrop-blur-xs transition-colors hover:bg-emerald-500/30"
+                >
+                  <Download size={15} /> Download Android APK
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Dedicated Android App Download Card */}
+        <div id="download-app" className="mt-10 rounded-3xl border border-stone-200 bg-white p-6 shadow-xs sm:p-8">
+          <div className="flex flex-wrap items-center justify-between gap-6">
+            <div className="flex items-start gap-4 max-w-xl">
+              <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-emerald-600 text-white shadow-xs">
+                <Smartphone size={22} />
+              </span>
+              <div>
+                <span className="inline-block rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-800 ring-1 ring-emerald-600/20">
+                  Android Native App · v1.0
+                </span>
+                <h3 className="mt-1.5 font-['Outfit'] text-xl font-bold text-stone-900 sm:text-2xl">
+                  Get the VoltRoute Android App
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-stone-600 sm:text-sm">
+                  Map-first EV charger finder, live GPS routing, 2-minute host booking alerts, and direct UPI payments. After downloading, tap the `.apk` file and allow browser install if prompted.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-col items-start gap-2 sm:items-end">
+              <a
+                href="/downloads/voltroute-app.apk"
+                download="VoltRoute-App.apk"
+                data-testid="home-download-apk"
+                onClick={() => toast.success("Downloading VoltRoute-App.apk (20.2 MB)…")}
+                className="inline-flex items-center gap-2 rounded-full bg-stone-900 px-6 py-3 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-emerald-600"
+              >
+                <Download size={16} /> Download APK (20.2 MB)
+              </a>
+              <a
+                href="/downloads/voltroute-armv7.apk"
+                download="VoltRoute-ARMv7.apk"
+                onClick={() => toast.success("Downloading 32-bit ARMv7 APK (17.8 MB)…")}
+                className="text-xs font-medium text-stone-500 underline-offset-2 hover:text-stone-800 hover:underline"
+              >
+                Older 32-bit Android? Download ARMv7 APK (17.8 MB)
+              </a>
             </div>
           </div>
         </div>
       </section>
 
-      <footer className="border-t border-stone-200 py-8 text-center text-xs text-stone-500">
-        © 2026 VoltRoute — Smart EV Decision Engine · Bengaluru Network
+      <footer className="border-t border-stone-200 px-4 py-8 text-center text-xs text-stone-500">
+        © 2026 VoltRoute — Smart EV Decision Engine · All-India Charging Network
       </footer>
     </main>
   );

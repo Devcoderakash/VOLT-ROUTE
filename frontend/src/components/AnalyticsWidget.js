@@ -44,8 +44,8 @@ const AnalyticsWidget = () => {
         </div>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-3">
-        <div className="rounded-2xl border border-stone-200/90 bg-white p-5 shadow-xs lg:col-span-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div className="min-w-0 rounded-2xl border border-stone-200/90 bg-white p-4 shadow-xs sm:p-5 lg:col-span-2">
           <div className="mb-4">
             <h4 className="font-['Outfit'] text-sm font-bold text-stone-900">Charging Sessions by Time of Day</h4>
             <p className="text-xs text-stone-500">Hourly session clustering across network</p>
@@ -63,7 +63,7 @@ const AnalyticsWidget = () => {
           </div>
         </div>
 
-        <div className="rounded-2xl border border-stone-200/90 bg-white p-5 shadow-xs">
+        <div className="min-w-0 rounded-2xl border border-stone-200/90 bg-white p-4 shadow-xs sm:p-5">
           <div className="mb-4">
             <h4 className="font-['Outfit'] text-sm font-bold text-stone-900">Charger Type Share</h4>
             <p className="text-xs text-stone-500">Distribution by hardware standard</p>
@@ -81,7 +81,7 @@ const AnalyticsWidget = () => {
           </div>
         </div>
 
-        <div className="rounded-2xl border border-stone-200/90 bg-white p-5 shadow-xs lg:col-span-3">
+        <div className="min-w-0 rounded-2xl border border-stone-200/90 bg-white p-4 shadow-xs sm:p-5 lg:col-span-3">
           <div className="mb-4">
             <h4 className="font-['Outfit'] text-sm font-bold text-stone-900">Average Rate (kW) Delivered by Charger Category</h4>
             <p className="text-xs text-stone-500">Effective charging speeds observed</p>

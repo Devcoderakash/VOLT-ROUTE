@@ -2,6 +2,8 @@
 .env
 .env.*
 *.env
+!.env.example
+!backend/.env.example
 credentials.json
 *.pem
 *.key
@@ -27,3 +29,17 @@ dist/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Local SQLite database
+*.db
+*.sqlite
+*.sqlite3
+
+# Vercel & local demo artifacts
+.vercel
+.env*
+!.env.example
+!backend/.env.example
+demo/
+.pytest_cache/
+voltroute*.db

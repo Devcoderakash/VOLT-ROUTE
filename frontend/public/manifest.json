@@ -1,0 +1,9 @@
+{
+  "short_name": "VoltRoute",
+  "name": "VoltRoute — Smart EV Charging App",
+  "start_url": "/dashboard",
+  "display": "standalone",
+  "theme_color": "#059669",
+  "background_color": "#fafaf9",
+  "orientation": "portrait-primary"
+}

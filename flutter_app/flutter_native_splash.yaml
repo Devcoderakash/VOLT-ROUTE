@@ -1,0 +1,14 @@
+flutter_native_splash:
+  color: "#FAFAF9"
+  image: assets/branding/voltroute_icon_fg.png
+  color_dark: "#1C1917"
+  image_dark: assets/branding/voltroute_splash_dark.png
+  android_gravity: center
+  android_12:
+    color: "#FAFAF9"
+    image: assets/branding/voltroute_icon_fg.png
+    icon_background_color: "#FAFAF9"
+    color_dark: "#1C1917"
+    image_dark: assets/branding/voltroute_splash_dark.png
+    icon_background_color_dark: "#1C1917"
+  web: false
