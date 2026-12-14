@@ -1,275 +1,284 @@
 # VoltRoute — Smart EV Charging Decision Engine ⚡
 
-[![Live Web Application](https://img.shields.io/badge/Live%20Deploy-ev--smart--charging.vercel.app-16a34a?style=for-the-badge&logo=vercel)](https://ev-smart-charging.vercel.app)
-[![FastAPI Backend](https://img.shields.io/badge/Backend-FastAPI%20%7C%20Python%203.14-009688?style=for-the-badge&logo=fastapi)](https://fastapi.tiangolo.com)
-[![React Frontend](https://img.shields.io/badge/Frontend-React%2019%20%7C%20Tailwind-38bdf8?style=for-the-badge&logo=react)](https://react.dev)
+[![Live Web App](https://img.shields.io/badge/Vercel%20Live-volt--route.vercel.app-059669?style=for-the-badge&logo=vercel)](https://volt-route.vercel.app)
+[![Backend API](https://img.shields.io/badge/Render%20API-volt--route.onrender.com-46E3B7?style=for-the-badge&logo=render)](https://volt-route.onrender.com/docs)
+[![Android APK](https://img.shields.io/badge/Download%20APK-Android%20arm64%20%7C%20v7-1c1917?style=for-the-badge&logo=android)](https://volt-route.vercel.app/downloads/voltroute-app.apk)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](LICENSE)
 
-> **Live Deployment:** [https://ev-smart-charging.vercel.app](https://ev-smart-charging.vercel.app)
+[![CI](https://img.shields.io/badge/CI-pytest%20%7C%20React%20Build%20%7C%20Flutter%20Test-059669?style=flat-square)](.github/workflows/ci.yml)
+[![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%7C%20Python%203.14-009688?style=flat-square&logo=fastapi)](https://fastapi.tiangolo.com)
+[![React 19](https://img.shields.io/badge/Frontend-React%2019%20%7C%20Tailwind%20CSS-38bdf8?style=flat-square&logo=react)](https://react.dev)
+[![Flutter](https://img.shields.io/badge/Mobile-Flutter%20Material%203-02569B?style=flat-square&logo=flutter)](https://flutter.dev)
+[![Supabase](https://img.shields.io/badge/Database-Supabase%20Postgres%20%2B%20SQLite-3ECF8E?style=flat-square&logo=supabase)](https://supabase.com)
+[![OpenStreetMap](https://img.shields.io/badge/Maps-OpenStreetMap%20%2B%20Leaflet-7EBC6F?style=flat-square&logo=openstreetmap)](https://www.openstreetmap.org)
 
-VoltRoute is an intelligent EV charging navigation and slot allocation platform designed to eliminate range anxiety and charger contention in urban transit networks. The system blends real-time vehicle battery telemetry, station queue states, charger hardware speeds, and real-world range calculations with LLM-backed decision rationale (Groq / Llama 3.3) to recommend the single most optimal charging bay for any driver.
+> **Live Web Application (Vercel):** [https://volt-route.vercel.app](https://volt-route.vercel.app)  
+> **Live API & Interactive Docs (Render):** [https://volt-route.onrender.com/docs](https://volt-route.onrender.com/docs)  
+> **Direct Android APK Downloads:** [ARM64 APK (`voltroute-app.apk`)](https://volt-route.vercel.app/downloads/voltroute-app.apk) · [ARMv7 APK (`voltroute-armv7.apk`)](https://volt-route.vercel.app/downloads/voltroute-armv7.apk)
+
+VoltRoute is a full-stack EV charging navigation, slot allocation, and peer-to-peer Mobile-Station platform built for India. It combines real-world range calculation, live OpenStreetMap EV station discovery, Pan-India MVP public hubs, peer-to-peer home/shop/dhaba chargers with UPI settlement, AI-backed recommendation explanations (Groq / Llama 3.3), a dedicated Android driver app, and a role-based Admin Control Center.
 
 ---
 
-## 1. Problem & Core Mission
+## Table of Contents
 
-Electric vehicle adoption frequently encounters three bottlenecks:
-1. **Range Uncertainty & Phantom Range**: Recommendations that fail to calculate whether an EV can physically reach a charger given its remaining state-of-charge (SoC) and certified vehicle range.
-2. **Queue Blindness**: Drivers arriving at occupied stations only to face prolonged wait times or non-functional slow chargers.
-3. **Emergency Panic**: Under critical battery conditions (<15%), generic navigation apps suggest distant chargers rather than prioritizing the nearest station with active DC fast-charging bays.
-
-**VoltRoute solves this** with an algorithmic decision engine that filters reachable stations, weights travel time + predicted queue delay + replenishment duration, activates automatic emergency routing under 15% battery, and enables simulated instant slot reservations.
+1. [Core Capabilities](#1-core-capabilities)
+2. [Architecture & Live Deployment](#2-architecture--live-deployment)
+3. [Technology Stack](#3-technology-stack)
+4. [Repository Structure](#4-repository-structure)
+5. [Local Setup & Environment Variables](#5-local-setup--environment-variables)
+6. [API Reference](#6-api-reference)
+7. [Decision Engine & Scoring Formula](#7-decision-engine--scoring-formula)
+8. [Flutter Android Driver App](#8-flutter-android-driver-app)
+9. [Admin Panel & Moderation](#9-admin-panel--moderation)
+10. [Testing & Verification](#10-testing--verification)
+11. [Contributing & License](#11-contributing--license)
 
 ---
 
-## 2. Key Features
+## 1. Core Capabilities
 
-- **Dynamic Range & Reachability Calculation**: Uses the Haversine distance model and real EV battery ratings (Tata Nexon EV Max, Tiago EV, Mahindra XUV400, Hyundai Kona, MG ZS EV, Kia EV6, BYD Atto 3, Ather 450X, Ola S1 Pro, BMW i4, or custom specs) to tag reachable vs out-of-range stations.
-- **Smart Scoring Formula**: Computes a balanced multi-factor score (0–100) combining distance, road travel duration, predicted wait times, station charging kW rates, and fast charger availability.
-- **Critical Low-Battery Emergency Mode**: Automatically engages when battery drops below 15%, switching routing priority to the nearest reachable DC fast charger with visual alert cues.
-- **LLM-Powered Recommendation Explanations**: Uses Groq (`llama-3.3-70b-versatile`) to generate concise, human-friendly natural language justifications for why a specific station was selected, with a graceful heuristic fallback.
-- **Simulated Bay Reservation & WhatsApp Confirmation**: Reserve a charging bay with departure estimation and instant sharing of booking details.
-- **Interactive Map & Live Telemetry**: Leaflet map integration centered on Bengaluru with visual color-coded markers (available, low-battery emergency, and top match gold ring).
-- **Network Charging Pattern Analytics**: Built-in visual analytics dashboard parsing 1,300+ historical charging sessions (`ev_charging_patterns.csv`) to show time-of-day demand spikes, charger type shares, and average power throughput.
-- **Be a Mobile-Station (P2P Host Charging)**: Home owners, local shops, restaurants, and highway dhabas can register their EV charger with safety checks, IST open hours, and UPI payouts. Drivers see open hosts alongside public stations, benefit from Last-Resort Rescue routing when public chargers are out of range, request slots (with a 2-minute host accept/decline flow), pay via `upi://pay` deep links, and rate hosts.
+- **Pan-India Station Discovery + Real Live Chargers**:
+  - Merges real-world EV charging stations queried live via **OpenStreetMap Nominatim + Overpass (`osm_live`)** — or **Google Places API (New)** (`google_places`) when `GOOGLE_MAPS_API_KEY` is configured — with Pan-India MVP public charging hubs (`public_stations`) and peer-to-peer Mobile-Stations (`hosts_stations`) across **Bengaluru, Bhopal, Indore, Mumbai, Hyderabad, Pune, Chennai, and Delhi NCR**.
+  - Interactive **OpenStreetMap + Leaflet** maps on Web (`StationMap.js`) and `flutter_map` on Android (with OSM backup mirror fallback) requiring zero paid map tile keys.
+  - City & area geocoding via `GET /api/geocode` (Nominatim + Komoot Photon + Indian city fallback).
+- **Dynamic Range & Last-Resort Rescue Mode**:
+  - Computes real remaining range `(SoC / 100) × rated_range_km` across Indian & global EV presets (Tata Nexon EV Max, Tiago EV, Mahindra XUV400, Hyundai Kona, MG ZS EV, Kia EV6, BYD Atto 3, Ather 450X, Ola S1 Pro, BMW i4, or custom specs).
+  - **Last-Resort Rescue**: When zero public stations lie within remaining range, automatically promotes reachable P2P host chargers (`"last_resort_rescue": true`).
+  - **Emergency Mode (`SoC < 15%`)**: Switches routing priority to the nearest reachable DC fast charger (or nearest rescue host with slow-charge time estimates).
+- **Be a Mobile-Station (P2P Host Charging + UPI Pay)**:
+  - Homeowners, shops, restaurants, and highway dhabas register chargers on `/host` with electrical safety checks (earthing, MCB, EVSE/15A limit notice), IST open hours (`Asia/Kolkata`), charger kW, connector type (`CCS2`, `Type2`, `Bharat AC-001`, `15A socket`), and private UPI ID.
+  - Drivers request slots with a 2-minute host accept/decline countdown (with auto-expiry), see masked host phones until acceptance, charge, pay via `upi://pay` deep link, and leave 1–5 star ratings.
+- **Google Sign-In, Email Auth & User Profile**:
+  - Server-verified Google OAuth ID tokens (`google-auth`, matched strictly by `google_sub`), email/password registration & login (`bcrypt` + JWT), saved EV garage, personal booking/payment history, estimated CO₂ saved (`kWh × 0.7 kg/kWh`), and Play Store/GDPR-compliant account anonymization (`DELETE /api/profile`).
+- **AI Decision Rationale + Analytics**:
+  - Uses Groq (`llama-3.3-70b-versatile`) with a clean heuristic fallback when `GROQ_API_KEY` is unset, plus fleet demand analytics parsed from `ev_charging_patterns.csv`.
+- **Responsive Across Mobile, Tablet & Desktop + Direct APK Downloads**:
+  - Mobile-first React layout with zero horizontal overflow (`360px`, `390px`, tablet, desktop) and direct `/downloads/voltroute-app.apk` buttons in the header bar.
+
+---
+
+## 2. Architecture & Live Deployment
+
+```
+┌─────────────────────────────────────────────────────────────────────────┐
+│  Clients                                                                │
+│  • Web SPA (Vercel): https://volt-route.vercel.app                      │
+│  • Android App (Flutter APK): compiled with Render API & Web Client ID  │
+└───────────────────────────────┬─────────────────────────────────────────┘
+                                │ HTTPS + Bearer JWT / Cross-site Cookie
+                                ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│  FastAPI Backend (Render): https://volt-route.onrender.com/api          │
+│  • Auth (/api/auth/*) · Profile (/api/profile/*) · Admin (/api/admin/*) │
+│  • Decision Engine · IST Scheduler · OSM / Google Places · Groq AI      │
+└───────────────────────────────┬─────────────────────────────────────────┘
+                                │ psycopg3 Pool (IPv4 Transaction Pooler)
+                                ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│  Persistence Layer                                                      │
+│  • Production: Supabase PostgreSQL (RLS enabled, SQLite fallback local) │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+For full schema definitions, booking concurrency rules, and admin moderation internals, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
 ## 3. Technology Stack
 
-### Frontend
-- **Framework**: React 19 Single Page Application
-- **Routing**: React Router DOM v7
-- **Styling**: Tailwind CSS with custom Design Tokens & Lucide React icons
-- **Motion & Transitions**: Framer Motion
-- **Map Visualizations**: Leaflet & React-Leaflet
-- **Data Charts**: Recharts
-- **UI Primitives**: Radix UI (Dialog, Select, Slider, Switch, Label)
-- **Notification Feedback**: Sonner
-
-### Backend
-- **Framework**: FastAPI (Python 3.14)
-- **Server Runtime**: Uvicorn ASGI server
-- **Validation**: Pydantic v2 schemas
-- **AI / LLM Integration**: Groq Python SDK (`AsyncGroq`)
-- **Data Processing**: Standard library `csv`, `math`, `collections.defaultdict`
+| Layer | Technologies |
+|---|---|
+| **Web Frontend** | React 19, React Router DOM v7, Tailwind CSS, Radix UI, Framer Motion, React-Leaflet, Recharts, `@react-oauth/google`, Axios, Sonner |
+| **Android Mobile App** | Flutter (Material 3), Riverpod, `go_router`, `flutter_map` (OpenStreetMap), `fl_chart`, `google_sign_in`, `flutter_secure_storage`, `flutter_blue_plus` (OBD-II BLE), TCP Wi-Fi OBD-II, `geolocator`, `url_launcher`, `flutter_native_splash` |
+| **Backend API** | FastAPI (Python 3.14), Uvicorn, Pydantic v2, PyJWT, bcrypt, `google-auth`, Groq SDK, `httpx`, `psycopg` + `psycopg-pool` |
+| **Database** | Supabase PostgreSQL (production, IPv4 session/transaction pooler) & SQLite (local/CI tests) |
+| **Hosting & Maps** | Vercel (`frontend`), Render (`backend`), Supabase (`db`), OpenStreetMap / Photon / Overpass |
 
 ---
 
-## 4. Project Structure
+## 4. Repository Structure
 
 ```
 VOLT-ROUTE/
+├── .github/workflows/ci.yml           # Automated pytest, React build & Flutter CI
 ├── backend/
-│   ├── data/
-│   │   └── ev_charging_patterns.csv   # Historical charging session dataset
-│   ├── .env                           # Backend environment variables
-│   ├── .env.example                   # Template including Admin & seeding env vars
-│   ├── admin.py                       # Admin Panel router, JWT, rate limiter, audit logs & analytics
-│   ├── db.py                          # SQLite schema, safe migrations, settings & demo seeding
-│   ├── requirements.txt               # Python package dependencies
-│   └── server.py                      # FastAPI engine, scoring algorithm, and REST API
+│   ├── data/ev_charging_patterns.csv  # Historical charging dataset for analytics
+│   ├── tests/                         # Pytest suite (core, auth/profile, admin, Postgres)
+│   ├── .env.example                   # Backend & Supabase/OAuth/Admin env template
+│   ├── admin.py                       # Role-based Admin Panel API & CSV export
+│   ├── auth.py                        # Google OAuth verification, email auth & JWT cookies
+│   ├── db.py                          # Postgres/SQLite pool, fast-path init, migrations & seeds
+│   ├── profile.py                     # Profile, saved EVs, earnings & account deletion
+│   ├── requirements.txt               # Python dependencies
+│   ├── server.py                      # FastAPI core engine, scoring, OSM/Places & booking API
+│   └── supabase_schema.sql            # Supabase Postgres DDL, indexes & RLS hardening
+├── docs/
+│   └── ARCHITECTURE.md                # System specification & data model documentation
+├── flutter_app/
+│   ├── lib/
+│   │   ├── core/                      # AppConfig, DioClient + JWT interceptor, local cache, theme
+│   │   ├── features/
+│   │   │   ├── splash/                # Animated route-pin splash + 6s startup timeout
+│   │   │   ├── auth/                  # Onboarding, Google + Email login, AuthProvider
+│   │   │   ├── vehicle/               # EV presets, manual & experimental BLE/Wi-Fi OBD-II
+│   │   │   ├── stations/              # Home, OpenStreetMap MapScreen, station cards & detail
+│   │   │   ├── booking/               # Request/instant booking sheet, UPI payment & ratings
+│   │   │   └── profile/               # Garage manager, stats, legal sheets, host web link
+│   │   └── shared/                    # Skeletons, empty/error widgets & shared buttons
+│   ├── test/                          # Flutter splash & driver UI widget tests
+│   └── pubspec.yaml
 ├── frontend/
-│   ├── public/
-│   │   ├── index.html                 # HTML entry point with metadata
-│   │   └── favicon.ico
+│   ├── public/downloads/              # Direct APK downloads served on /downloads/*.apk
 │   ├── src/
-│   │   ├── admin/                     # Protected Admin Panel pages (/admin/*)
-│   │   ├── components/
-│   │   │   ├── ui/                    # Accessible UI primitives (button, dialog, slider, etc.)
-│   │   │   ├── AnalyticsWidget.js     # Fleet analytics Recharts widget
-│   │   │   ├── BookingDialog.js       # Slot booking modal & confirmation
-│   │   │   ├── InputPanel.js          # Vehicle, battery, SoC, and origin controls
-│   │   │   ├── Navbar.js              # Header navigation bar
-│   │   │   ├── SlotPulse.js           # Live countdown & slot pulse indicator
-│   │   │   ├── StationCard.js         # Station summary cards
-│   │   │   ├── StationDetail.js       # Station deep-dive drawer
-│   │   │   ├── StationMap.js          # Leaflet interactive map
-│   │   │   └── TimeBreakdown.js       # Travel vs wait vs charging duration bar
-│   │   ├── context/
-│   │   │   └── EVContext.js           # Global vehicle & journey state
-│   │   ├── data/
-│   │   │   └── vehicles.js            # EV presets & battery capacities
-│   │   ├── lib/
-│   │   │   └── api.js                 # Axios API client wrapper
-│   │   ├── pages/
-│   │   │   ├── BookingStatus.js       # Confirmed reservations ledger
-│   │   │   ├── Dashboard.js           # Decision engine & station map workspace
-│   │   │   └── Home.js                # Editorial landing page & vehicle selector
-│   │   ├── App.js                     # Routes & layout shell
-│   │   ├── index.css                  # Typography, Tailwind layers, Leaflet overrides
-│   │   └── index.js                   # React root mount
-│   ├── .env                           # Frontend environment variables
-│   ├── package.json                   # Dependencies and scripts
-│   └── tailwind.config.js             # Tailwind design system configuration
-└── README.md                          # Project documentation
+│   │   ├── admin/                     # Protected /admin/* console pages
+│   │   ├── components/                # Navbar, InputPanel, StationMap, BookingDialog, UI kit
+│   │   ├── context/                   # AuthContext & EVContext
+│   │   ├── lib/api.js                 # Axios client configured for REACT_APP_BACKEND_URL
+│   │   └── pages/                     # Home (Garage), Dashboard, BookingStatus, Host, Profile
+│   ├── .env.example                   # Frontend env template pointing to Render backend
+│   └── package.json
+├── CONTRIBUTING.md
+├── LICENSE                            # MIT License
+├── README.md
+└── vercel.json                        # Vercel Services & APK download MIME headers
 ```
 
 ---
 
-## 5. Prerequisites & Local Installation
+## 5. Local Setup & Environment Variables
 
 ### Prerequisites
-- **Node.js**: v18+ (tested on Node v26)
-- **npm**: v9+ (or Yarn / pnpm)
-- **Python**: 3.10+ (tested on Python 3.14)
+- **Python** `3.10+` (`3.14` tested)
+- **Node.js** `18+` (`22+` / `26` tested) & `npm`
+- **Flutter SDK** `3.x` (optional, for running or building the Android app)
 
-### 1. Backend Setup
+### 1. Backend (`FastAPI`)
 
 ```bash
 cd backend
-
-# Create and activate Python virtual environment
 python3 -m venv venv
-source venv/bin/activate    # On Windows: venv\Scripts\activate
-
-# Install dependencies
+source venv/bin/activate
 pip install -r requirements.txt
-
-# Configure environment variables
-# Copy or create backend/.env:
-```bash
-PORT=8000
-CORS_ORIGINS=http://localhost:3000,http://localhost:3005,http://127.0.0.1:3000,http://127.0.0.1:3005
-GROQ_MODEL=llama-3.3-70b-versatile
-# GROQ_API_KEY=your_groq_api_key_here (optional, heuristic fallback active if empty)
-REQUIRE_HOST_APPROVAL=true
-DEMO_SEED=true
-# Bootstraps the first super_admin only when admins table is empty (use strong values!):
-ADMIN_EMAIL=admin@yourdomain.com
-ADMIN_PASSWORD=REPLACE_WITH_STRONG_PASSWORD
-ADMIN_JWT_SECRET=REPLACE_WITH_RANDOM_64_CHAR_HEX_SECRET
-```
-
-# Start backend server
+cp .env.example .env
+# Edit backend/.env with your secrets (DATABASE_URL, JWT_SECRET, ADMIN_EMAIL, ADMIN_PASSWORD, etc.)
 uvicorn server:app --host 127.0.0.1 --port 8000 --reload
-# or simply: python server.py
 ```
 
-The backend API will be live at `http://127.0.0.1:8000/api/` and Swagger docs at `http://127.0.0.1:8000/docs`.
+Live locally at `http://127.0.0.1:8000/api/` (Swagger UI at `http://127.0.0.1:8000/docs`).
 
-### 2. Frontend Setup
+### 2. Frontend (`React 19`)
 
 ```bash
 cd frontend
-
-# Install dependencies
 npm install --legacy-peer-deps
-
-# Configure environment variables
-# Copy or create frontend/.env:
-cat <<EOF > .env
-PORT=3005
-BROWSER=none
-REACT_APP_BACKEND_URL=http://localhost:8000
-DISABLE_ESLINT_PLUGIN=true
-ESLINT_NO_DEV_ERRORS=true
-EOF
-
-# Start React dev server
+cp .env.example .env
+# For local backend testing, set REACT_APP_BACKEND_URL=http://localhost:8000 in frontend/.env
+# Production Vercel builds use REACT_APP_BACKEND_URL=https://volt-route.onrender.com
 npm start
 ```
 
-The web application will open at `http://localhost:3005`.
+Opens at `http://localhost:3005`.
+
+### 3. Production Connection (`Vercel Frontend ↔ Render Backend ↔ Supabase`)
+
+| Service | Required Environment Variables |
+|---|---|
+| **Vercel (`frontend`)** | `REACT_APP_BACKEND_URL=https://volt-route.onrender.com`, `REACT_APP_GOOGLE_CLIENT_ID=<web-client-id>` |
+| **Render (`backend`)** | Start command: `uvicorn server:app --host 0.0.0.0 --port $PORT`, Root Directory: `backend`, `DATABASE_URL=<supabase-pooler-uri>`, `CORS_ORIGINS=https://volt-route.vercel.app,https://volt-route.onrender.com`, `GOOGLE_CLIENT_ID_WEB`, `GOOGLE_CLIENT_ID_ANDROID`, `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_JWT_SECRET` |
 
 ---
 
-## 6. Available API Endpoints
+## 6. API Reference
 
-### Auth & Profile API (`/api/auth/*`, `/api/profile/*` — Google OAuth + User JWT)
+### Auth & User Profile (`/api/auth/*`, `/api/profile/*`)
+- `POST /api/auth/google` — Verify Google ID token server-side and issue user JWT (`role="user"`).
+- `POST /api/auth/register` / `POST /api/auth/login` / `POST /api/auth/forgot-password` — Email + password authentication (`bcrypt` + rate limiter).
+- `GET /api/auth/me`, `POST /api/auth/logout` — Session inspection & logout.
+- `GET` / `PATCH` / `DELETE /api/profile` — Profile management, notification/language preferences, and GDPR/Play Store account anonymization.
+- `GET` / `POST` / `PATCH` / `DELETE /api/profile/vehicles` — Saved EV garage management.
+- `GET /api/profile/{bookings|sessions|stats|hosts|earnings}` — Bookings, kWh/CO₂ stats, host stations & UPI earnings.
 
-- `POST /api/auth/google`: Verify Google ID token server-side (`google-auth`), find-or-create user by `google_sub`, return `role="user"` JWT + set `httpOnly` session cookie.
-- `GET /api/auth/me`, `POST /api/auth/logout`: Current authenticated user profile & sign-out.
-- `GET` / `PATCH` / `DELETE /api/profile`: View/edit profile, language & notifications, or delete & anonymize account.
-- `GET` / `POST` / `PATCH` / `DELETE /api/profile/vehicles`: Manage saved EVs and default vehicle (prefills Dashboard).
-- `GET /api/profile/{bookings|sessions|stats|hosts|earnings}`: Personal booking/session history, estimated CO₂ saved (`kWh × 0.7 kg/kWh`), owned Mobile-Stations, and host UPI earnings breakdown.
-
-### Core Driver & Host API
+### Stations, Decision Engine & Host P2P (`/api/*`)
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `GET` | `/api/` | Health check & station catalog count |
-| `GET` | `/api/stations` | Query merged public + open host stations enriched with cost, range & tags |
-| `POST` | `/api/recommend` | Decision engine: scores stations with cost, trust, rescue & emergency mode |
-| `POST` | `/api/explain` | Natural language explanation via Groq LLM (or heuristic engine fallback) |
-| `POST` | `/api/book-slot` | Book public bay or send 2-min request to a host station (`409` if busy) |
-| `GET` | `/api/bookings` | List authenticated driver's reservations (reveals host phone after accept) |
-| `GET` | `/api/bookings/{id}` | Poll single booking status (driver or owning host) |
-| `DELETE` | `/api/bookings/{id}` | Cancel reservation and release allocated bay |
-| `POST` | `/api/host/register` | Register a new Mobile-Station host charger with safety validation |
-| `POST` | `/api/host/login` | Sign into an existing host station using Station ID + phone |
-| `GET` / `PATCH` | `/api/host/{id}` | Host dashboard data & update price, IST hours, or status (`available`/`busy`/`paused`) |
-| `GET` | `/api/host/{id}/requests` | List incoming driver requests with 2-minute countdown & auto-expiry |
-| `POST` | `/api/bookings/{id}/accept` | Host accepts request (creates charging session & reveals phone) |
-| `POST` | `/api/bookings/{id}/decline` | Host declines request and frees slot |
-| `POST` | `/api/sessions/{id}/start` | Host starts charging session |
-| `POST` | `/api/sessions/{id}/complete` | Host completes session with `kwh_delivered` and computes bill |
-| `GET` | `/api/sessions/{id}/pay` | Generate `upi://pay` deep link for completed session |
-| `POST` | `/api/stations/{id}/rate` | Submit 1–5 star rating and comment |
-| `POST` | `/api/stations/{id}/report` | Driver report about a host/station issue |
-| `GET` | `/api/analytics` | Aggregate fleet charging patterns from historical session data |
-
-### Admin Panel API (`/api/admin/*` — JWT Bearer Auth)
-
-All `/api/admin/*` routes (except `POST /api/admin/login`, rate-limited 5 attempts/min per IP) require an 8-hour JWT with role `super_admin` or `moderator`:
-
-- `POST /api/admin/login`, `GET /api/admin/me`: Authenticate and inspect current admin role.
-- `GET /api/admin/stats`, `GET /api/admin/analytics`, `GET /api/admin/map-stations`: KPIs, live feed, Recharts series, heat points & network map.
-- `GET /api/admin/hosts`, `GET /api/admin/hosts/{id}`, `POST /api/admin/hosts/{id}/{verify|reject|suspend|unsuspend|request-info}`, `PATCH /api/admin/hosts/{id}`: Host moderation queue, price/kW caps, safety checklists & status control.
-- `GET/POST/PATCH/DELETE /api/admin/stations`: Public station catalog management (`DELETE` requires `super_admin`).
-- `GET /api/admin/bookings`, `GET /api/admin/sessions`, `POST /api/admin/bookings/{id}/force-cancel`, `POST /api/admin/sessions/{id}/force-complete`: Filterable ledgers (booked vs walk-in) and intervention actions.
-- `GET /api/admin/ratings`, `DELETE /api/admin/ratings/{id}`, `GET /api/admin/reports`, `POST /api/admin/reports/{id}/action`: Ratings/comments moderation & safety report actions (`dismiss`, `warn`, `suspend`, `delete_comment`).
-- `GET /api/admin/users`, `GET /api/admin/users/{token}/bookings`, `POST /api/admin/users/{token}/{block|unblock}`: Driver account inspection & suspension.
-- `GET/PATCH /api/admin/settings` (`super_admin` only): Configure fee %, max 15A home kW, request expiry, emergency threshold & scoring weights.
-- `GET /api/admin/audit-logs`, `GET/POST/DELETE /api/admin/admins` (`super_admin` only), `GET /api/admin/export/{bookings|sessions|hosts}.csv`: Full audit trail, role management & CSV export.
-
-> **Admin UI Route:** Visit `/admin` directly in the browser (intentionally omitted from the public navbar). Before starting the backend in production, set strong values for `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and `ADMIN_JWT_SECRET` in `backend/.env`.
+| `GET` | `/api/` | Health check & persisted catalog count |
+| `GET` | `/api/geocode?q=...` | Indian city/area search (OSM Nominatim + Photon + fallback) |
+| `GET` | `/api/stations` | Merged real live chargers + Pan-India public & open host stations |
+| `POST` | `/api/recommend` | Ranked station list with cost, trust, rescue & emergency mode |
+| `POST` | `/api/explain` | Natural-language rationale via Groq (`llama-3.3-70b-versatile`) or fallback |
+| `POST` | `/api/book-slot` | Reserve public bay (`BOOKED`) or send 2-min request to host (`PENDING`) |
+| `GET` / `DELETE` | `/api/bookings`, `/api/bookings/{id}` | Driver booking history, live status polling & slot-releasing cancel |
+| `POST` | `/api/host/register`, `/api/host/login` | Mobile-Station host onboarding & token auth |
+| `GET` / `PATCH` | `/api/host/{id}`, `/api/host/{id}/requests` | Host status (`available`/`busy`/`paused`), pricing, IST hours & live queue |
+| `POST` | `/api/bookings/{id}/{accept\|decline}` | Host acceptance (reveals phone, starts session) or decline |
+| `POST` | `/api/sessions/{id}/{start\|complete}` | Track energy delivered and compute `kwh × price_per_kwh` |
+| `GET` | `/api/sessions/{id}/pay` | Generate `upi://pay?pa=...&pn=...&am=...&tn=VoltRoute` link |
+| `POST` | `/api/stations/{id}/{rate\|report}` | Submit 1–5 star ratings & safety/abuse reports |
+| `GET` | `/api/analytics` | Aggregate fleet utilization & hourly charging stats |
 
 ---
 
-## 7. Scoring Algorithm
-
-The decision engine calculates an objective station score:
+## 7. Decision Engine & Scoring Formula
 
 $$\text{Score} = \max\left(0, 100 - \text{Penalty}\right)$$
 
-### Normal Mode:
-$$\text{Penalty} = 1.5 \cdot d + 0.4 \cdot T_{\text{travel}} + 0.8 \cdot T_{\text{wait}} + 0.2 \cdot T_{\text{charge}} + P_{\text{avail}} + P_{\text{urgency}} - B_{\text{fast}} - 0.1 \cdot R_{\text{kW}}$$
-
-### Emergency Mode (Battery < 15%):
-$$\text{Penalty} = 3.0 \cdot d + 0.6 \cdot T_{\text{travel}} + P_{\text{avail}} + 1.5 \cdot P_{\text{urgency}} - B_{\text{fast}} - 0.15 \cdot R_{\text{kW}}$$
-
-Where:
-- $d$: Haversine distance in kilometers
-- $T_{\text{travel}}$: Estimated driving duration in minutes
-- $T_{\text{wait}}$: Predicted queue time (0 min if slots available)
-- $T_{\text{charge}}$: Replenishment time for required energy
-- $B_{\text{fast}}$: Fast-charger bonus (-10)
-- $P_{\text{avail}}$: Unavailability penalty (+15 if 0 bays open)
-- $P_{\text{urgency}}$: Urgency factor scaling with remaining battery depth
-- If distance exceeds remaining vehicle range: +500 unreachable penalty
+- **Normal Mode:** weights Haversine distance $d$, estimated travel time, bay queue wait time, charging time $T_{\text{charge}}$, estimated session cost, charger speed $R_{\text{kW}}$, verified trust bonus/penalty, and slow-charger adjustment.
+- **Emergency Mode (`SoC < 15%`):** increases distance/urgency weights and prioritizes nearest reachable DC fast chargers (or nearest rescue host with slow-charge recovery estimate).
+- Unreachable stations ($d > \text{remaining range}$) receive a `+500` penalty.
 
 ---
 
-## 8. Deployment, Map & EV Data Sources, & Flutter App
+## 8. Flutter Android Driver App
 
-- **Production Frontend (Vercel):** [https://volt-route.vercel.app](https://volt-route.vercel.app) serves the responsive React frontend and direct Android APK downloads (`/downloads/voltroute-app.apk` & `/downloads/voltroute-armv7.apk`), connected via `REACT_APP_BACKEND_URL` to the production FastAPI backend.
-- **Production Backend (Render + Supabase):** [https://volt-route.onrender.com](https://volt-route.onrender.com) serves the Python FastAPI engine (`/api/*`, `/docs`), CORS-enabled for `volt-route.vercel.app`, backed by **Supabase PostgreSQL** (`backend/supabase_schema.sql`). Vercel `/api/*` serverless fallback also remains configured in [vercel.json](vercel.json).
-- **Maps (OpenStreetMap + Leaflet):** Both Web (`react-leaflet`) and Flutter (`flutter_map`) render OpenStreetMap tiles (`tile.openstreetmap.org`, plus `tile.openstreetmap.de` fallback on mobile) with zero paid tile API key required.
-- **EV Station Data Sources:** Combines live real-world EV chargers (OpenStreetMap Nominatim + Overpass `osm_live` out of the box, or Google Places API New when `GOOGLE_MAPS_API_KEY` is set in `backend/.env`) with Pan-India MVP public hubs and peer-to-peer Mobile-Station hosts across **Bengaluru, Bhopal, Indore, Mumbai, Hyderabad, Pune, Chennai, and Delhi NCR**.
-- **Flutter App (`flutter_app/`):** Cross-platform Flutter client matching the web UI/UX (`Outfit` + `Manrope`, `flutter_map`, `fl_chart`, UPI deep-linking, GPS, city geocoding via `GET /api/geocode`, OBD-II BLE/Wi-Fi support, and driver flows), pointed at `https://volt-route.onrender.com/api` by default:
+Located in [flutter_app/](flutter_app/) (`com.voltroute.voltroute_app`), designed as a driver-first mobile app matching the VoltRoute theme:
+- Native + animated splash screen (`flutter_native_splash` + route-pin `CustomPainter`).
+- Google Sign-In (`google_sign_in`) + Email auth + Guest mode + `flutter_secure_storage` JWT interceptor.
+- Vehicle connection setup: 10 EV presets, custom EV specs, plus experimental ELM327 Bluetooth LE (`flutter_blue_plus`) & Wi-Fi TCP OBD-II dongle support (with honest unsupported SoC handling — never faked).
+- Live OpenStreetMap map (`flutter_map`) with orange Host pins, blue Public pins, emerald Best match, reachable range ring, and Pan-India city picker.
 
 ```bash
 cd flutter_app
 flutter pub get
+
+# Run locally against production Render backend
 flutter run --dart-define=GOOGLE_WEB_CLIENT_ID=YOUR_WEB_CLIENT_ID.apps.googleusercontent.com
-# Override API URL for local backend:
-flutter run --dart-define=API_BASE_URL=http://127.0.0.1:8000/api --dart-define=GOOGLE_WEB_CLIENT_ID=YOUR_WEB_CLIENT_ID.apps.googleusercontent.com
+
+# Build split & universal release APKs
+flutter build apk --release --split-per-abi \
+  --dart-define=API_BASE_URL=https://volt-route.onrender.com/api \
+  --dart-define=GOOGLE_WEB_CLIENT_ID=YOUR_WEB_CLIENT_ID.apps.googleusercontent.com
 ```
 
-Android package ID: `com.voltroute.voltroute_app` (register an Android OAuth 2.0 Client ID with your keystore SHA-1 in Google Cloud Console alongside the Web client ID passed as `GOOGLE_WEB_CLIENT_ID`).
+> **Google Cloud Console Setup for Android OAuth:** Create an Android OAuth 2.0 Client ID with package name `com.voltroute.voltroute_app` and your debug/release keystore SHA-1 (`keytool -list -v -keystore ~/.android/debug.keystore`), and also pass your **Web Client ID** as `GOOGLE_WEB_CLIENT_ID` so `google_sign_in` mints verifiable ID tokens.
 
 ---
 
-## 9. License
+## 9. Admin Panel & Moderation
 
-Developed for the smart mobility community. Released under the MIT License.
+Protected `/admin` routes (hidden from public navigation) backed by `/api/admin/*` with `super_admin` and `moderator` RBAC, login rate limiting (5 attempts/min per IP), `audit_logs`, host verification queue, price/kW caps, configurable platform settings, reports moderation, user block/unblock, and CSV exports.
+
+> Ensure strong `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and `ADMIN_JWT_SECRET` values are set before starting in production.
+
+---
+
+## 10. Testing & Verification
+
+```bash
+# Backend unit & integration tests (isolated SQLite via tests/conftest.py)
+cd backend && ./venv/bin/pytest -v
+
+# Frontend production bundle
+cd frontend && npm run build
+
+# Flutter static analysis & widget tests
+cd flutter_app && flutter analyze && flutter test
+```
+
+---
+
+## 11. Contributing & License
+
+Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines and repository safety rules.  
+Released under the [MIT License](LICENSE).
