@@ -31,8 +31,9 @@ VoltRoute is a full-stack EV charging navigation, slot allocation, and peer-to-p
 7. [Decision Engine & Scoring Formula](#7-decision-engine--scoring-formula)
 8. [Flutter Android Driver App](#8-flutter-android-driver-app)
 9. [Admin Panel & Moderation](#9-admin-panel--moderation)
-10. [Testing & Verification](#10-testing--verification)
-11. [Contributing & License](#11-contributing--license)
+10. [Security & DPDP Privacy](#10-security--dpdp-privacy)
+11. [Testing & Verification](#11-testing--verification)
+12. [Contributing & License](#12-contributing--license)
 
 ---
 
@@ -263,10 +264,24 @@ Protected `/admin` routes (hidden from public navigation) backed by `/api/admin/
 
 ---
 
-## 10. Testing & Verification
+## 10. Security & DPDP Privacy
+
+VoltRoute ships hardened controls aligned with industry API security and India's Digital Personal Data Protection (DPDP) Act technical safeguards (technical audit only — legal review recommended before public launch):
+
+- **Transport, CORS & Security Headers:** Production `CORS_ORIGINS` uses an explicit allowlist (no wildcard platform regex with credentials), FastAPI + [vercel.json](vercel.json) enforce `Strict-Transport-Security`, `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, and `Permissions-Policy`, and Flutter enforces `android:usesCleartextTraffic="false"` via `network_security_config.xml`.
+- **Production Surface Lockdown:** Set `APP_ENV=production` and `ENABLE_API_DOCS=false` (with `UVICORN_RELOAD=false`) to disable `/docs`, `/redoc`, and `/openapi.json` in production, mask internal exceptions behind generic `500` responses, and restrict `/admin*` indexing (`robots.txt` + `noindex, nofollow` + optional `ADMIN_ALLOWED_IPS`).
+- **Bot Protection & Rate Limiting:** Sliding-window rate limiters protect login, registration, Google auth, booking, `/api/explain` (Groq token budget), ratings, reports, grievances, and photo uploads; Cloudflare Turnstile (`TURNSTILE_SECRET_KEY`, `REACT_APP_TURNSTILE_SITE_KEY`) protects public auth, host registration, report, and grievance forms when configured.
+- **Controlled EXIF-Stripped Host Photo Uploads:** `POST /api/host/upload-photo` verifies JPEG/PNG/WebP magic bytes, enforces a `<= 5 MB` limit, strips all EXIF/GPS metadata via Pillow, stores images outside static roots (`host_photos`), and serves them via `GET /api/media/host-photos/{filename}` with `nosniff`.
+- **DPDP Act Controls:** Explicit unticked 18+ age gate, versioned `user_consents` with easy withdrawal (`GET`/`POST /api/profile/consents`), structured JSON data export (`GET /api/profile/export`), account anonymization (`DELETE /api/profile`), Grievance Redressal (`/grievance`, `POST /api/privacy/grievance`), [Privacy Policy](/privacy), and [Terms](/terms).
+
+See [SECURITY.md](SECURITY.md) for vulnerability disclosure / CERT-In & DPB breach response, and [SECURITY_AUDIT.md](SECURITY_AUDIT.md) for the full 31-item audit report.
+
+---
+
+## 11. Testing & Verification
 
 ```bash
-# Backend unit & integration tests (isolated SQLite via tests/conftest.py)
+# Backend unit, integration & security/DPDP tests (isolated SQLite via tests/conftest.py)
 cd backend && ./venv/bin/pytest -v
 
 # Frontend production bundle
@@ -278,7 +293,7 @@ cd flutter_app && flutter analyze && flutter test
 
 ---
 
-## 11. Contributing & License
+## 12. Contributing & License
 
 Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines and repository safety rules.  
 Released under the [MIT License](LICENSE).

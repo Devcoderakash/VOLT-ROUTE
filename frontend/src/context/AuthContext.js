@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { TurnstileWidget } from "@/components/TurnstileWidget";
 import {
   fetchAuthMe,
   loginWithEmail,
@@ -17,6 +18,24 @@ import {
 } from "@/lib/api";
 
 const AuthContext = createContext(null);
+const SESSION_HINT_KEY = "voltroute_has_session";
+
+function hasSessionHint() {
+  try {
+    return Boolean(sessionStorage.getItem(SESSION_HINT_KEY) || sessionStorage.getItem("voltroute_user_token"));
+  } catch {
+    return false;
+  }
+}
+
+function setSessionHint(active) {
+  try {
+    if (active) sessionStorage.setItem(SESSION_HINT_KEY, "1");
+    else sessionStorage.removeItem(SESSION_HINT_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export const GOOGLE_WEB_CLIENT_ID = (process.env.REACT_APP_GOOGLE_CLIENT_ID || "").trim();
 
@@ -84,20 +103,46 @@ export function GoogleSignInWidget({ onAuthenticated, onError }) {
   return <GoogleButtonInner onAuthenticated={onAuthenticated} onError={onError} />;
 }
 
-export function EmailAuthForm({ onComplete }) {
+export function EmailAuthForm({ onComplete, dpdpConsent, age18Plus, onRequireConsent }) {
   const { emailLogin, emailRegister, authBusy } = useAuth();
   const [isSignUp, setIsSignUp] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [phone, setPhone] = useState("");
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [localAge18, setLocalAge18] = useState(false);
+  const [localConsent, setLocalConsent] = useState(false);
+
+  const effectiveAge = typeof age18Plus === "boolean" ? age18Plus : localAge18;
+  const effectiveConsent = typeof dpdpConsent === "boolean" ? dpdpConsent : localConsent;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isSignUp && (!effectiveAge || !effectiveConsent)) {
+      if (onRequireConsent) {
+        onRequireConsent();
+      } else {
+        toast.error("Please confirm you are 18+ and accept the Privacy Policy to sign up.");
+      }
+      return;
+    }
     try {
       const user = isSignUp
-        ? await emailRegister({ name, email, password, phone })
-        : await emailLogin({ email, password });
+        ? await emailRegister({
+            name,
+            email,
+            password,
+            phone,
+            age_confirmed_18_plus: effectiveAge,
+            consent_accepted: effectiveConsent,
+            cf_turnstile_response: turnstileToken || undefined,
+          })
+        : await emailLogin({
+            email,
+            password,
+            cf_turnstile_response: turnstileToken || undefined,
+          });
       onComplete?.(user);
     } catch {
       // toast handled in AuthContext
@@ -154,6 +199,32 @@ export function EmailAuthForm({ onComplete }) {
           onChange={(e) => setPhone(e.target.value)}
         />
       )}
+      {isSignUp && typeof age18Plus !== "boolean" && (
+        <div className="space-y-1.5 rounded-xl border border-stone-200 bg-stone-50 p-2.5 text-[11.5px] text-stone-700">
+          <label className="flex cursor-pointer items-start gap-2">
+            <input
+              type="checkbox"
+              checked={localAge18}
+              onChange={(e) => setLocalAge18(e.target.checked)}
+              className="mt-0.5 h-3.5 w-3.5 rounded border-stone-300 text-emerald-600"
+            />
+            <span>I confirm I am 18 years or older.</span>
+          </label>
+          <label className="flex cursor-pointer items-start gap-2">
+            <input
+              type="checkbox"
+              checked={localConsent}
+              onChange={(e) => setLocalConsent(e.target.checked)}
+              className="mt-0.5 h-3.5 w-3.5 rounded border-stone-300 text-emerald-600"
+            />
+            <span>
+              I consent to collection of my account, EV, location &amp; phone data per the{" "}
+              <Link to="/privacy" className="font-semibold text-emerald-700 underline">Privacy Policy</Link> (withdraw anytime).
+            </span>
+          </label>
+        </div>
+      )}
+      <TurnstileWidget action={isSignUp ? "signup" : "login"} onToken={setTurnstileToken} />
       <Button type="submit" disabled={authBusy} className="w-full bg-emerald-600 hover:bg-emerald-700">
         {authBusy ? "Please wait..." : isSignUp ? "Create Account" : "Sign In with Email"}
       </Button>
@@ -174,9 +245,14 @@ export function AuthProvider({ children }) {
     setUser(nextUser);
     setToken(nextToken || null);
     setUserAuthToken(nextToken || null);
+    setSessionHint(Boolean(nextUser));
   }, []);
 
   const refreshUser = useCallback(async () => {
+    if (!hasSessionHint()) {
+      setLoading(false);
+      return null;
+    }
     try {
       const me = await fetchAuthMe();
       setUser(me);
@@ -219,10 +295,10 @@ export function AuthProvider({ children }) {
   );
 
   const login = useCallback(
-    async (googleIdToken) => {
+    async (googlePayload) => {
       setAuthBusy(true);
       try {
-        const res = await signInWithGoogle(googleIdToken);
+        const res = await signInWithGoogle(googlePayload);
         return finishSession(res);
       } catch (err) {
         const msg = err?.response?.data?.detail || "Google authentication failed";
@@ -353,6 +429,10 @@ export function AuthProvider({ children }) {
                 and{" "}
                 <Link to="/terms" onClick={closeLoginModal} className="font-semibold text-emerald-700 underline">
                   Terms of Service
+                </Link>{" "}
+                ·{" "}
+                <Link to="/grievance" onClick={closeLoginModal} className="font-semibold text-emerald-700 underline">
+                  Grievance Officer
                 </Link>
                 .
               </span>

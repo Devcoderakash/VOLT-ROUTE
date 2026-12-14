@@ -17,11 +17,19 @@ class VoltApi {
   // Auth
   // ---------------------------------------------------------------------------
 
-  Future<Map<String, dynamic>> signInWithGoogle(String idToken) async {
+  Future<Map<String, dynamic>> signInWithGoogle(
+    String idToken, {
+    bool? ageConfirmed18Plus,
+    bool? consentAccepted,
+  }) async {
     try {
       final res = await _dio.post<Map<String, dynamic>>(
         '/auth/google',
-        data: {'id_token': idToken},
+        data: {
+          'id_token': idToken,
+          'age_confirmed_18_plus': ?ageConfirmed18Plus,
+          'consent_accepted': ?consentAccepted,
+        },
         options: Options(extra: const {'skipAuth': true}),
       );
       final data = res.data ?? {};
@@ -40,6 +48,8 @@ class VoltApi {
     required String email,
     required String password,
     String? phone,
+    bool ageConfirmed18Plus = true,
+    bool consentAccepted = true,
   }) async {
     try {
       final res = await _dio.post<Map<String, dynamic>>(
@@ -48,6 +58,8 @@ class VoltApi {
           'name': name,
           'email': email,
           'password': password,
+          'age_confirmed_18_plus': ageConfirmed18Plus,
+          'consent_accepted': consentAccepted,
           if (phone != null && phone.trim().isNotEmpty) 'phone': phone.trim(),
         },
         options: Options(extra: const {'skipAuth': true}),
@@ -149,6 +161,71 @@ class VoltApi {
         options: Options(extra: const {'skipAutoLogout': true}),
       );
       await client.clearJwt();
+    } catch (e) {
+      throw DioClient.mapDioError(e);
+    }
+  }
+
+  Future<Map<String, dynamic>> exportProfileData() async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>('/profile/export');
+      return res.data ?? {};
+    } catch (e) {
+      throw DioClient.mapDioError(e);
+    }
+  }
+
+  Future<Map<String, dynamic>> fetchConsents() async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>('/profile/consents');
+      return res.data ?? {};
+    } catch (e) {
+      throw DioClient.mapDioError(e);
+    }
+  }
+
+  Future<void> updateConsent({required String purpose, required bool granted}) async {
+    try {
+      await _dio.post(
+        '/profile/consents',
+        data: {'purpose': purpose, 'granted': granted},
+      );
+    } catch (e) {
+      throw DioClient.mapDioError(e);
+    }
+  }
+
+  Future<Map<String, dynamic>> fetchGrievanceInfo() async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/privacy/grievance-info',
+        options: Options(extra: const {'skipAuth': true}),
+      );
+      return res.data ?? {};
+    } catch (e) {
+      throw DioClient.mapDioError(e);
+    }
+  }
+
+  Future<Map<String, dynamic>> submitGrievance({
+    required String name,
+    required String email,
+    required String category,
+    required String subject,
+    required String message,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/privacy/grievance',
+        data: {
+          'name': name,
+          'email': email,
+          'category': category,
+          'subject': subject,
+          'message': message,
+        },
+      );
+      return res.data ?? {};
     } catch (e) {
       throw DioClient.mapDioError(e);
     }

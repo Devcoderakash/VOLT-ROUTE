@@ -123,7 +123,10 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<bool> signInWithGoogle() async {
+  Future<bool> signInWithGoogle({
+    bool? ageConfirmed18Plus,
+    bool? consentAccepted,
+  }) async {
     _busy = true;
     _error = null;
     notifyListeners();
@@ -145,7 +148,11 @@ class AuthProvider extends ChangeNotifier {
       if (idToken == null || idToken.isEmpty) {
         throw const ApiException(401, 'Google did not return an ID token. Check your Android & Web OAuth client IDs.');
       }
-      final data = await api.signInWithGoogle(idToken);
+      final data = await api.signInWithGoogle(
+        idToken,
+        ageConfirmed18Plus: ageConfirmed18Plus,
+        consentAccepted: consentAccepted,
+      );
       _user = UserProfile.fromJson(data['user'] as Map<String, dynamic>);
       await cache.saveUserJson(_user!.toJson());
       _status = AuthStatus.authenticated;
@@ -212,6 +219,8 @@ class AuthProvider extends ChangeNotifier {
     required String email,
     required String password,
     String? phone,
+    bool ageConfirmed18Plus = true,
+    bool consentAccepted = true,
   }) async {
     _busy = true;
     _error = null;
@@ -222,6 +231,8 @@ class AuthProvider extends ChangeNotifier {
         email: email.trim(),
         password: password,
         phone: phone,
+        ageConfirmed18Plus: ageConfirmed18Plus,
+        consentAccepted: consentAccepted,
       );
       _user = UserProfile.fromJson(data['user'] as Map<String, dynamic>);
       await cache.saveUserJson(_user!.toJson());

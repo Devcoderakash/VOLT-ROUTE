@@ -10,7 +10,8 @@ import { EVProvider } from "@/context/EVContext";
 import { AuthProvider } from "@/context/AuthContext";
 import Login from "@/pages/Login";
 import Profile from "@/pages/Profile";
-import { PrivacyPolicyPage, TermsPage } from "@/pages/LegalPages";
+import CookieNotice from "@/components/CookieNotice";
+import { PrivacyPolicyPage, TermsPage, GrievancePage } from "@/pages/LegalPages";
 import { AdminAuthGuard } from "@/admin/AdminShared";
 import AdminLogin from "@/admin/AdminLogin";
 import AdminLayout from "@/admin/AdminLayout";
@@ -40,6 +41,7 @@ function AppShell() {
         <Route path="/profile" element={<Profile />} />
         <Route path="/privacy" element={<PrivacyPolicyPage />} />
         <Route path="/terms" element={<TermsPage />} />
+        <Route path="/grievance" element={<GrievancePage />} />
 
         <Route path="/admin/login" element={<AdminLogin />} />
         <Route
@@ -61,6 +63,7 @@ function AppShell() {
           <Route path="admins" element={<AdminsPage />} />
         </Route>
       </Routes>
+      {!isAdminRoute && <CookieNotice />}
       <Toaster position="top-right" richColors />
     </div>
   );

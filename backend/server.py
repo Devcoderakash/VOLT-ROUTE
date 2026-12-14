@@ -1,4 +1,5 @@
 """Smart EV Charging Decision Engine — FastAPI backend with P2P Host Charging."""
+import base64
 import csv
 import logging
 import math
@@ -16,13 +17,14 @@ from zoneinfo import ZoneInfo
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, File, Header, HTTPException, Request, Response, UploadFile
+from fastapi.responses import JSONResponse, RedirectResponse
 from groq import AsyncGroq
 from pydantic import BaseModel, Field, field_validator
 from starlette.middleware.cors import CORSMiddleware
 
 from admin import admin_router
-from auth import auth_router, get_current_user
+from auth import USER_COOKIE_NAME, auth_router, get_current_user
 from db import (
     DEFAULT_APP_SETTINGS,
     generate_token,
@@ -31,7 +33,19 @@ from db import (
     init_db,
     require_host_approval_enabled,
 )
-from profile import profile_router
+from profile import privacy_router, profile_router
+from security import (
+    MAX_PHOTO_UPLOAD_BYTES,
+    SlidingRateLimiter,
+    check_cookie_csrf,
+    get_client_ip,
+    is_production_env,
+    mask_phone,
+    sanitize_text,
+    should_expose_api_docs,
+    validate_and_strip_image,
+    verify_turnstile_token,
+)
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
@@ -49,11 +63,33 @@ _EXT_CACHE_TTL_SEC = 180.0
 _EXT_STATION_REGISTRY: Dict[str, dict] = {}
 _GEOCODE_CACHE: Dict[str, tuple[float, List[dict]]] = {}
 
+host_register_rate_limiter = SlidingRateLimiter(max_attempts=6, window_sec=300, lockout_sec=300)
+host_login_rate_limiter = SlidingRateLimiter(max_attempts=10, window_sec=60, lockout_sec=120)
+booking_rate_limiter = SlidingRateLimiter(max_attempts=20, window_sec=60, lockout_sec=120)
+feedback_rate_limiter = SlidingRateLimiter(max_attempts=15, window_sec=60, lockout_sec=120)
+explain_rate_limiter = SlidingRateLimiter(max_attempts=25, window_sec=60, lockout_sec=60)
+upload_rate_limiter = SlidingRateLimiter(max_attempts=12, window_sec=300, lockout_sec=300)
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("ev-backend")
 
-app = FastAPI(title="Smart EV Charging Decision Engine")
+_docs_enabled = should_expose_api_docs()
+app = FastAPI(
+    title="Smart EV Charging Decision Engine",
+    docs_url="/docs" if _docs_enabled else None,
+    redoc_url="/redoc" if _docs_enabled else None,
+    openapi_url="/openapi.json" if _docs_enabled else None,
+)
 api_router = APIRouter(prefix="/api")
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(_request: Request, exc: Exception):
+    logger.exception("Unhandled server exception: %s", type(exc).__name__)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "An internal server error occurred. Please try again later."},
+    )
 
 CITY_CENTER = {"lat": 12.9716, "lng": 77.5946}
 STATION_IMAGES = [
@@ -208,11 +244,29 @@ class HostRegisterRequest(BaseModel):
     price_per_kwh: float = Field(18.0, ge=1.0, le=100.0)
     open_from: str = "07:00"
     open_to: str = "22:00"
-    photo_url: Optional[str] = None
+    photo_url: Optional[str] = Field(default=None, max_length=3000)
     safety_earthing: bool = False
     safety_evse: bool = False
     safety_mcb: bool = False
     terms_accepted: bool = False
+    location_consent: Optional[bool] = None
+    phone_consent: Optional[bool] = None
+    cf_turnstile_response: Optional[str] = Field(default=None, max_length=2048)
+
+    @field_validator("name", "host_name", "address")
+    @classmethod
+    def sanitize_host_strings(cls, v: str) -> str:
+        return sanitize_text(v, max_len=200) or ""
+
+    @field_validator("photo_url")
+    @classmethod
+    def validate_photo_url(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or not v.strip():
+            return None
+        val = v.strip()
+        if val.startswith("/api/media/host-photos/") or val.startswith("https://"):
+            return val
+        raise ValueError("Host photo must be uploaded via /api/host/upload-photo or use an https:// URL")
 
     @field_validator("host_upi_id")
     @classmethod
@@ -228,7 +282,7 @@ class HostRegisterRequest(BaseModel):
         digits = re.sub(r"\D", "", v)
         if len(digits) < 10 or len(digits) > 15:
             raise ValueError("Phone number must contain 10 to 15 digits")
-        return v.strip()
+        return sanitize_text(v, max_len=20) or ""
 
     @field_validator("open_from", "open_to")
     @classmethod
@@ -262,15 +316,31 @@ class HostLoginRequest(BaseModel):
 
 
 class BookingRequest(BaseModel):
-    station_id: str
+    station_id: str = Field(..., min_length=2, max_length=80)
     name: Optional[str] = Field(None, max_length=100)
     phone: Optional[str] = Field(None, max_length=25)
-    expected_arrival: str
+    expected_arrival: str = Field(..., min_length=4, max_length=20)
     required_charge: float = Field(40.0, ge=1, le=100)
     battery_level: float = Field(50.0, ge=0, le=100)
     booking_type: Literal["booked", "walk_in"] = "booked"
     is_rescue: Optional[bool] = None
     is_emergency: Optional[bool] = None
+    location_consent: Optional[bool] = None
+
+    @field_validator("name")
+    @classmethod
+    def clean_b_name(cls, v: Optional[str]) -> Optional[str]:
+        return sanitize_text(v, max_len=100)
+
+    @field_validator("phone")
+    @classmethod
+    def clean_b_phone(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or not v.strip():
+            return None
+        digits = re.sub(r"\D", "", v)
+        if len(digits) < 10 or len(digits) > 15:
+            raise ValueError("Phone number must contain 10 to 15 digits")
+        return sanitize_text(v, max_len=25)
 
 
 class BookingOut(BaseModel):
@@ -301,8 +371,14 @@ class BookingOut(BaseModel):
 class StationReportRequest(BaseModel):
     reason: str = Field(..., min_length=3, max_length=120)
     details: Optional[str] = Field(None, max_length=500)
-    booking_id: Optional[str] = None
+    booking_id: Optional[str] = Field(None, max_length=80)
     reporter_name: Optional[str] = Field(None, max_length=80)
+    cf_turnstile_response: Optional[str] = Field(default=None, max_length=2048)
+
+    @field_validator("reason", "details", "reporter_name")
+    @classmethod
+    def sanitize_report_text(cls, v: Optional[str]) -> Optional[str]:
+        return sanitize_text(v, max_len=500)
 
 
 class SessionCompleteRequest(BaseModel):
@@ -312,7 +388,12 @@ class SessionCompleteRequest(BaseModel):
 class RatingRequest(BaseModel):
     rating: int = Field(..., ge=1, le=5)
     comment: Optional[str] = Field(None, max_length=500)
-    booking_id: Optional[str] = None
+    booking_id: Optional[str] = Field(None, max_length=80)
+
+    @field_validator("comment")
+    @classmethod
+    def sanitize_rating_comment(cls, v: Optional[str]) -> Optional[str]:
+        return sanitize_text(v, max_len=500)
 
 
 class ExplainRequest(BaseModel):
@@ -1391,8 +1472,78 @@ async def recommend(data: UserInput):
 # Host ("Be a Mobile-Station") Endpoints
 # ---------------------------------------------------------------------------
 
+@api_router.post("/host/upload-photo")
+async def upload_host_photo(
+    request: Request,
+    file: UploadFile = File(...),
+    user: dict = Depends(get_current_user),
+):
+    ip = get_client_ip(request)
+    upload_rate_limiter.consume(f"{ip}:{user['id']}", "Too many photo uploads. Please try again later.")
+
+    raw = await file.read(MAX_PHOTO_UPLOAD_BYTES + 1)
+    clean_bytes, mime_type, ext = validate_and_strip_image(raw, max_bytes=MAX_PHOTO_UPLOAD_BYTES)
+
+    photo_id = f"PHO-{uuid.uuid4().hex[:10].upper()}"
+    filename = f"PIC-{uuid.uuid4().hex[:16].upper()}.{ext}"
+    b64_data = base64.b64encode(clean_bytes).decode("ascii")
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO host_photos (
+                photo_id, filename, owner_user_id, station_id, mime_type, size_bytes, content_b64, created_at
+            ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?)
+            """,
+            (photo_id, filename, user["id"], mime_type, len(clean_bytes), b64_data, now_iso),
+        )
+
+    return {
+        "photo_id": photo_id,
+        "filename": filename,
+        "mime_type": mime_type,
+        "size_bytes": len(clean_bytes),
+        "photo_url": f"/api/media/host-photos/{filename}",
+    }
+
+
+@api_router.get("/media/host-photos/{filename}")
+async def serve_host_photo(filename: str):
+    if not re.match(r"^PIC-[A-F0-9]{16}\.(jpg|png|webp)$", filename):
+        raise HTTPException(status_code=400, detail="Invalid photo filename")
+    with get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT p.content_b64, p.mime_type, h.verification_status
+            FROM host_photos p
+            LEFT JOIN hosts_stations h ON h.station_id = p.station_id
+            WHERE p.filename = ?
+            """,
+            (filename,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Photo not found")
+    if row["verification_status"] in ("suspended", "rejected"):
+        raise HTTPException(status_code=403, detail="Media unavailable")
+    content = base64.b64decode(row["content_b64"])
+    return Response(
+        content=content,
+        media_type=row["mime_type"],
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": "inline",
+            "Cache-Control": "public, max-age=86400",
+        },
+    )
+
+
 @api_router.post("/host/register")
-async def register_host(req: HostRegisterRequest, user: dict = Depends(get_current_user)):
+async def register_host(req: HostRegisterRequest, request: Request, user: dict = Depends(get_current_user)):
+    ip = get_client_ip(request)
+    host_register_rate_limiter.consume(f"{ip}:{user['id']}", "Too many host registration attempts.")
+    verify_turnstile_token(req.cf_turnstile_response, ip, expected_action="host_register")
+
     if not (req.safety_earthing and req.safety_evse and req.safety_mcb and req.terms_accepted):
         raise HTTPException(
             status_code=400,
@@ -1431,6 +1582,12 @@ async def register_host(req: HostRegisterRequest, user: dict = Depends(get_curre
                 host_token, now_iso,
             ),
         )
+        if req.photo_url and req.photo_url.startswith("/api/media/host-photos/"):
+            fname = req.photo_url.rsplit("/", 1)[-1]
+            conn.execute(
+                "UPDATE host_photos SET station_id = ? WHERE filename = ? AND owner_user_id = ?",
+                (station_id, fname, user["id"]),
+            )
         cur_role = user.get("role") or "driver"
         if cur_role == "driver":
             conn.execute("UPDATE users SET role = 'both' WHERE id = ?", (user["id"],))
@@ -1454,19 +1611,25 @@ async def register_host(req: HostRegisterRequest, user: dict = Depends(get_curre
 
 
 @api_router.post("/host/login")
-async def login_host(req: HostLoginRequest, user: dict = Depends(get_current_user)):
+async def login_host(req: HostLoginRequest, request: Request, user: dict = Depends(get_current_user)):
+    ip = get_client_ip(request)
+    host_login_rate_limiter.check_allowed(f"{ip}:{user['id']}", "Too many host login attempts.")
     req_digits = re.sub(r"\D", "", req.host_phone)
     with get_conn() as conn:
         row = conn.execute(
             "SELECT * FROM hosts_stations WHERE station_id = ?", (req.station_id.strip(),)
         ).fetchone()
         if not row:
+            host_login_rate_limiter.record_failure(f"{ip}:{user['id']}")
             raise HTTPException(status_code=404, detail="Host station not found")
         if row["owner_user_id"] and row["owner_user_id"] != user["id"]:
+            host_login_rate_limiter.record_failure(f"{ip}:{user['id']}")
             raise HTTPException(status_code=403, detail="This station belongs to another VoltRoute account")
         stored_digits = re.sub(r"\D", "", row["host_phone"])
         if stored_digits != req_digits:
+            host_login_rate_limiter.record_failure(f"{ip}:{user['id']}")
             raise HTTPException(status_code=403, detail="Phone number does not match this station")
+        host_login_rate_limiter.clear(f"{ip}:{user['id']}")
         return {
             "station_id": row["station_id"],
             "host_token": row["host_token"],
@@ -1568,6 +1731,8 @@ async def list_host_requests(
         out = []
         for r in rows:
             item = dict(r)
+            if item["status"] not in ("ACCEPTED", "CHARGING", "COMPLETED"):
+                item["phone"] = mask_phone(item.get("phone"))
             if item["status"] == "PENDING":
                 created_dt = datetime.fromisoformat(item["created_at"])
                 elapsed = (now_utc - created_dt).total_seconds()
@@ -1610,7 +1775,10 @@ def _booking_row_to_out(row: dict, reveal_host_phone: bool = False) -> dict:
 
 
 @api_router.post("/book-slot", response_model=BookingOut)
-async def book_slot(req: BookingRequest, user: dict = Depends(get_current_user)):
+async def book_slot(req: BookingRequest, request: Request, user: dict = Depends(get_current_user)):
+    ip = get_client_ip(request)
+    booking_rate_limiter.consume(f"{ip}:{user['id']}", "Too many booking requests. Please wait before trying again.")
+
     station = _find_station_record(req.station_id)
     if not station:
         raise HTTPException(status_code=404, detail="Station not found")
@@ -1634,12 +1802,13 @@ async def book_slot(req: BookingRequest, user: dict = Depends(get_current_user))
         if not is_station_open_now(station["open_from"], station["open_to"]):
             raise HTTPException(status_code=409, detail="Host station is currently closed.")
 
-    driver_name = (req.name or user.get("name") or "").strip()
-    driver_phone = (req.phone or user.get("phone") or "").strip()
+    driver_name = sanitize_text(req.name or user.get("name") or "", max_len=100) or ""
+    driver_phone = sanitize_text(req.phone or user.get("phone") or "", max_len=25) or ""
     if not driver_name:
         raise HTTPException(status_code=400, detail="Driver name is required")
-    if len(re.sub(r"\D", "", driver_phone)) < 6:
-        raise HTTPException(status_code=400, detail="A valid phone number is required to book a slot")
+    phone_digits = re.sub(r"\D", "", driver_phone)
+    if len(phone_digits) < 10 or len(phone_digits) > 15:
+        raise HTTPException(status_code=400, detail="A valid 10–15 digit phone number is required to book a slot")
 
     user_id = user["id"]
     charge_min = (req.required_charge / max(station["charging_rate"], 1.0)) * 60.0
@@ -1651,8 +1820,9 @@ async def book_slot(req: BookingRequest, user: dict = Depends(get_current_user))
         settings = get_app_settings(conn)
         em_thresh = float(settings.get("emergency_battery_threshold", 15.0))
         expiry_sec = _request_expiry_seconds(conn)
-        is_emergency = 1 if (req.is_emergency if req.is_emergency is not None else req.battery_level < em_thresh) else 0
-        is_rescue = 1 if req.is_rescue else 0
+        # Never trust frontend flags: derive emergency mode strictly from battery level vs threshold
+        is_emergency = 1 if req.battery_level < em_thresh else 0
+        is_rescue = 1 if (req.is_rescue and station["station_type"] == "host") else 0
 
         conn.execute(
             "UPDATE users SET last_seen_at = ? WHERE id = ?",
@@ -1991,8 +2161,11 @@ async def get_session_upi_pay(
 async def rate_station(
     station_id: str,
     req: RatingRequest,
+    request: Request,
     user: dict = Depends(get_current_user),
 ):
+    ip = get_client_ip(request)
+    feedback_rate_limiter.consume(f"rate:{ip}:{user['id']}", "Too many rating submissions.")
     uid = user["id"]
     station = _find_station_record(station_id)
     if not station:
@@ -2042,8 +2215,13 @@ async def rate_station(
 async def report_station(
     station_id: str,
     req: StationReportRequest,
+    request: Request,
     user: dict = Depends(get_current_user),
 ):
+    ip = get_client_ip(request)
+    feedback_rate_limiter.consume(f"report:{ip}:{user['id']}", "Too many report submissions.")
+    verify_turnstile_token(req.cf_turnstile_response, ip, expected_action="report")
+
     station = _find_station_record(station_id)
     if not station:
         raise HTTPException(status_code=404, detail="Station not found")
@@ -2107,22 +2285,55 @@ def _heuristic_explanation(req: ExplainRequest) -> str:
 
 
 @api_router.post("/explain")
-async def explain(req: ExplainRequest):
-    heuristic = _heuristic_explanation(req)
+async def explain(req: ExplainRequest, request: Request):
+    ip = get_client_ip(request)
+    explain_rate_limiter.consume(ip, "Too many explanation requests. Please wait.")
+
+    s = req.station
+    # Authoritative DB check: replace unverified client station metadata when known on server,
+    # and never pass unescaped PII (phones/UPI IDs) to third-party LLM providers.
+    auth_station = _find_station_record(s.station_id)
+    safe_name = sanitize_text(auth_station.get("name", s.name) if auth_station else s.name, max_len=120) or "Charging Station"
+    safe_type = auth_station.get("station_type", s.station_type) if auth_station else s.station_type
+    safe_price = float(auth_station.get("price_per_kwh", s.price_per_kwh)) if auth_station else float(s.price_per_kwh)
+    safe_kw = float(auth_station.get("charger_kw", auth_station.get("charging_rate", s.charger_kw))) if auth_station else float(s.charger_kw)
+    safe_conn = auth_station.get("connector_type", s.connector_type) if auth_station else s.connector_type
+    safe_verified = bool(
+        auth_station.get("verified", safe_type == "public") if auth_station else s.verified
+    )
+    safe_cat = auth_station.get("host_category") if auth_station else s.host_category
+    safe_open_from = auth_station.get("open_from", s.open_from) if auth_station else s.open_from
+    safe_open_to = auth_station.get("open_to", s.open_to) if auth_station else s.open_to
+    safe_cost = round(safe_price * float(req.required_charge), 2)
+
+    s_sanitized = s.model_copy(
+        update={
+            "name": safe_name,
+            "station_type": safe_type,
+            "price_per_kwh": safe_price,
+            "estimated_cost": safe_cost,
+            "charger_kw": safe_kw,
+            "connector_type": safe_conn,
+            "verified": safe_verified,
+            "host_category": safe_cat,
+            "open_from": safe_open_from,
+            "open_to": safe_open_to,
+        }
+    )
+    heuristic = _heuristic_explanation(req.model_copy(update={"station": s_sanitized}))
     if not GROQ_API_KEY:
         return {"explanation": heuristic, "source": "fallback"}
 
     client = AsyncGroq(api_key=GROQ_API_KEY)
-    s = req.station
     emergency_ctx = "Battery is CRITICALLY LOW (emergency mode). " if req.emergency_mode else ""
     host_ctx = ""
-    if s.station_type == "host":
+    if safe_type == "host":
         host_ctx = (
-            f"\n- Host Station Category: {s.host_category}, Verified: {s.verified}, "
-            f"Open hours (IST): {s.open_from}-{s.open_to}, Rescue option: {s.last_resort_rescue}"
+            f"\n- Host Station Category: {safe_cat}, Verified: {safe_verified}, "
+            f"Open hours (IST): {safe_open_from}-{safe_open_to}, Rescue option: {s.last_resort_rescue}"
         )
     if s.emergency_note:
-        host_ctx += f"\n- Emergency note: {s.emergency_note}"
+        host_ctx += f"\n- Emergency note: {sanitize_text(s.emergency_note, max_len=140)}"
 
     prompt = f"""You are an EV charging assistant. In 2-3 warm, practical sentences, explain why the recommended station is the best choice. Mention estimated cost, and if it is a host station mention its host/verified status, open hours, and rescue reasoning if applicable. Avoid bullet points.
 
@@ -2131,9 +2342,9 @@ Driver context:
 - Required: {req.required_charge} kWh
 
 Station:
-- {s.name} ({s.station_type}), {s.distance_km} km ({s.travel_time_min:.0f} min)
-- Cost: ₹{s.price_per_kwh}/kWh (est. ₹{s.estimated_cost:.0f})
-- Slots: {s.available_slots}/{s.total_slots}, charger: {s.charger_kw} kW {s.connector_type} (~{s.charging_time_min:.0f} min)
+- {safe_name} ({safe_type}), {s.distance_km} km ({s.travel_time_min:.0f} min)
+- Cost: ₹{safe_price}/kWh (est. ₹{safe_cost:.0f})
+- Slots: {s.available_slots}/{s.total_slots}, charger: {safe_kw} kW {safe_conn} (~{s.charging_time_min:.0f} min)
 - Wait: {s.wait_time_min:.0f} min, rating {s.rating}/5{host_ctx}
 """
     try:
@@ -2148,8 +2359,8 @@ Station:
         )
         return {"explanation": resp.choices[0].message.content.strip(), "source": "groq", "model": GROQ_MODEL}
     except Exception as e:
-        logger.error(f"Groq error: {e}")
-        return {"explanation": heuristic, "source": "fallback", "error": str(e)}
+        logger.error("Groq error (%s)", type(e).__name__)
+        return {"explanation": heuristic, "source": "fallback"}
 
 
 def _load_csv_stats():
@@ -2220,47 +2431,71 @@ async def analytics():
 app.include_router(api_router)
 app.include_router(auth_router)
 app.include_router(profile_router)
+app.include_router(privacy_router)
 app.include_router(admin_router)
 
-_raw_origins = [
-    o.strip()
-    for o in os.environ.get(
-        "CORS_ORIGINS",
-        "https://volt-route.vercel.app,https://volt-route.onrender.com,http://localhost:3000,http://localhost:3005",
-    ).split(",")
-    if o.strip()
-]
+_prod_default_origins = "https://volt-route.vercel.app,https://volt-route.onrender.com"
+_dev_default_origins = "http://localhost:3000,http://localhost:3005,http://127.0.0.1:3000,http://127.0.0.1:3005"
+_default_cors = _prod_default_origins if is_production_env() else f"{_prod_default_origins},{_dev_default_origins}"
+
+_raw_origins = [o.strip().rstrip("/") for o in os.environ.get("CORS_ORIGINS", _default_cors).split(",") if o.strip()]
 _cors_origins = [o for o in _raw_origins if o != "*"]
-for _default_origin in ("https://volt-route.vercel.app", "https://volt-route.onrender.com"):
-    if _default_origin not in _cors_origins:
-        _cors_origins.append(_default_origin)
 for _vercel_env in ("VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
     _host = os.environ.get(_vercel_env, "").strip()
     if _host:
-        _cors_origins.append(f"https://{_host}")
-_render_ext = os.environ.get("RENDER_EXTERNAL_URL", "").strip()
+        _origin = f"https://{_host}".rstrip("/")
+        if _origin not in _cors_origins:
+            _cors_origins.append(_origin)
+_render_ext = os.environ.get("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
 if _render_ext and _render_ext not in _cors_origins:
     _cors_origins.append(_render_ext)
 if not _cors_origins:
-    _cors_origins = [
-        "https://volt-route.vercel.app",
-        "https://volt-route.onrender.com",
-        "http://localhost:3000",
-        "http://localhost:3005",
-        "http://127.0.0.1:3000",
-        "http://127.0.0.1:3005",
-    ]
+    _cors_origins = [o for o in _default_cors.split(",")]
+
+
+@app.middleware("http")
+async def _security_and_csrf_middleware(request: Request, call_next):
+    force_https = os.environ.get("FORCE_HTTPS_REDIRECT", "false").strip().lower() == "true"
+    if force_https:
+        proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").lower()
+        host_hdr = (request.headers.get("host") or "").lower()
+        if proto == "http" and not host_hdr.startswith("127.0.0.1") and not host_hdr.startswith("localhost") and host_hdr != "testserver":
+            https_url = str(request.url.replace(scheme="https"))
+            return RedirectResponse(url=https_url, status_code=307)
+
+    try:
+        check_cookie_csrf(request, USER_COOKIE_NAME, _cors_origins)
+    except HTTPException as csrf_exc:
+        return JSONResponse(status_code=csrf_exc.status_code, content={"detail": csrf_exc.detail})
+
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "geolocation=(self), camera=(), microphone=()")
+    if not request.url.path.startswith(("/docs", "/redoc")):
+        response.headers.setdefault("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'")
+    is_https = bool(
+        is_production_env()
+        or request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto", "").lower() == "https"
+    )
+    if is_https:
+        response.headers.setdefault("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload")
+    return response
+
 
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
     allow_origins=_cors_origins,
-    allow_origin_regex=r"https://.*\.(vercel\.app|onrender\.com)",
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Driver-Token", "X-Host-Token"],
 )
 
 if __name__ == "__main__":
     import uvicorn
     port = int(os.environ.get("PORT", 8000))
-    uvicorn.run("server:app", host="0.0.0.0", port=port, reload=True)
+    bind_host = os.environ.get("HOST", "127.0.0.1")
+    uvicorn_reload = os.environ.get("UVICORN_RELOAD", "false").strip().lower() == "true"
+    uvicorn.run("server:app", host=bind_host, port=port, reload=uvicorn_reload)

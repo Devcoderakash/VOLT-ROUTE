@@ -1,22 +1,36 @@
 """User Profile, Vehicles, Earnings, Stats, Host Links, and Account Deletion API."""
 import json
+import os
 import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
-from auth import USER_COOKIE_NAME, get_current_user, serialize_user
+from auth import USER_COOKIE_NAME, _cookie_policy, _extract_user_jwt, _user_jwt_secret, JWT_ALGORITHM, get_current_user, serialize_user
 from db import (
     DEFAULT_NOTIFICATION_PREFS,
     claim_legacy_records_for_verified_phone,
     get_app_settings,
     get_conn,
 )
+from security import (
+    ALLOWED_CONSENT_PURPOSES,
+    CONSENT_VERSION,
+    SlidingRateLimiter,
+    get_client_ip,
+    mask_upi,
+    record_user_consent_rows,
+    sanitize_text,
+    verify_turnstile_token,
+)
 
 profile_router = APIRouter(prefix="/api/profile", tags=["profile"])
+privacy_router = APIRouter(prefix="/api/privacy", tags=["privacy"])
+
+grievance_rate_limiter = SlidingRateLimiter(max_attempts=5, window_sec=300, lockout_sec=300)
 
 
 class ProfilePatchRequest(BaseModel):
@@ -24,6 +38,11 @@ class ProfilePatchRequest(BaseModel):
     phone: Optional[str] = Field(None, max_length=20)
     language: Optional[Literal["en", "hi", "kn", "ta", "te"]] = None
     notification_prefs: Optional[dict[str, bool]] = None
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, v: Optional[str]) -> Optional[str]:
+        return sanitize_text(v, max_len=100)
 
     @field_validator("phone")
     @classmethod
@@ -33,7 +52,7 @@ class ProfilePatchRequest(BaseModel):
         digits = re.sub(r"\D", "", v)
         if len(digits) < 10 or len(digits) > 15:
             raise ValueError("Phone number must contain 10 to 15 digits")
-        return v.strip()
+        return sanitize_text(v, max_len=20)
 
 
 class VehicleCreateRequest(BaseModel):
@@ -44,6 +63,16 @@ class VehicleCreateRequest(BaseModel):
     plate_number: Optional[str] = Field(None, max_length=20)
     is_default: bool = False
 
+    @field_validator("model")
+    @classmethod
+    def clean_model(cls, v: str) -> str:
+        return sanitize_text(v, max_len=100) or ""
+
+    @field_validator("plate_number")
+    @classmethod
+    def clean_plate(cls, v: Optional[str]) -> Optional[str]:
+        return sanitize_text(v, max_len=20)
+
 
 class VehiclePatchRequest(BaseModel):
     model: Optional[str] = Field(None, min_length=2, max_length=100)
@@ -52,6 +81,46 @@ class VehiclePatchRequest(BaseModel):
     connector_type: Optional[Literal["CCS2", "Type2", "Bharat AC-001", "15A socket", "CHAdeMO"]] = None
     plate_number: Optional[str] = Field(None, max_length=20)
     is_default: Optional[bool] = None
+
+    @field_validator("model")
+    @classmethod
+    def clean_model(cls, v: Optional[str]) -> Optional[str]:
+        return sanitize_text(v, max_len=100)
+
+    @field_validator("plate_number")
+    @classmethod
+    def clean_plate(cls, v: Optional[str]) -> Optional[str]:
+        return sanitize_text(v, max_len=20)
+
+
+class ConsentUpdateRequest(BaseModel):
+    purpose: Literal["account_auth", "location_charging", "phone_booking_host", "essential_cookies"]
+    granted: bool
+    version: str = Field(default=CONSENT_VERSION, max_length=32)
+
+
+class GrievanceRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=100)
+    email: str = Field(..., min_length=5, max_length=160)
+    category: Literal["privacy", "data_correction", "consent_withdrawal", "safety", "billing", "other"] = "privacy"
+    subject: str = Field(..., min_length=3, max_length=160)
+    message: str = Field(..., min_length=10, max_length=2000)
+    cf_turnstile_response: Optional[str] = Field(default=None, max_length=2048)
+
+    @field_validator("name")
+    @classmethod
+    def clean_g_name(cls, v: str) -> str:
+        return sanitize_text(v, max_len=100) or ""
+
+    @field_validator("subject")
+    @classmethod
+    def clean_g_subject(cls, v: str) -> str:
+        return sanitize_text(v, max_len=160) or ""
+
+    @field_validator("message")
+    @classmethod
+    def clean_g_msg(cls, v: str) -> str:
+        return sanitize_text(v, max_len=2000) or ""
 
 
 @profile_router.get("")
@@ -406,7 +475,7 @@ def get_host_earnings(user: dict[str, Any] = Depends(get_current_user)):
 
 
 @profile_router.delete("")
-def delete_my_account(response: Response, user: dict[str, Any] = Depends(get_current_user)):
+def delete_my_account(request: Request, response: Response, user: dict[str, Any] = Depends(get_current_user)):
     """Anonymize personal user data, cancel active bookings, preserve financial records, and log out."""
     uid = user["id"]
     now = datetime.now(timezone.utc).isoformat()
@@ -442,6 +511,10 @@ def delete_my_account(response: Response, user: dict[str, Any] = Depends(get_cur
             "UPDATE reports SET reporter_name = 'Deleted User' WHERE user_id = ?",
             (uid,),
         )
+        conn.execute(
+            "UPDATE user_consents SET ip_address = NULL, granted = 0, withdrawn_at = COALESCE(withdrawn_at, ?) WHERE user_id = ?",
+            (now, uid),
+        )
 
         # 3. Suspend and scrub PII from user's owned host stations
         conn.execute(
@@ -454,8 +527,9 @@ def delete_my_account(response: Response, user: dict[str, Any] = Depends(get_cur
             (uid,),
         )
 
-        # 4. Delete saved vehicles
+        # 4. Delete saved vehicles & uploaded private photos
         conn.execute("DELETE FROM vehicles WHERE user_id = ?", (uid,))
+        conn.execute("DELETE FROM host_photos WHERE owner_user_id = ?", (uid,))
 
         # 5. Anonymize user record itself
         conn.execute(
@@ -463,11 +537,138 @@ def delete_my_account(response: Response, user: dict[str, Any] = Depends(get_cur
             UPDATE users
             SET google_sub = NULL, driver_token = NULL, email = NULL, password_hash = NULL,
                 name = 'Deleted User', picture_url = NULL, phone = NULL,
-                phone_verified = 0, is_deleted = 1, deleted_at = ?
+                phone_verified = 0, age_confirmed_18_plus = 0, is_deleted = 1, deleted_at = ?
             WHERE id = ?
             """,
             (now, uid),
         )
 
-    response.delete_cookie(key=USER_COOKIE_NAME, path="/")
+    secure_flag, samesite_flag = _cookie_policy(request)
+    response.delete_cookie(key=USER_COOKIE_NAME, path="/", secure=secure_flag, samesite=samesite_flag)
     return {"ok": True, "deleted": True}
+
+
+@profile_router.get("/export")
+def export_my_data(user: dict[str, Any] = Depends(get_current_user)):
+    """DPDP Data Principal right to access/export personal & transaction data as portable JSON."""
+    uid = user["id"]
+    with get_conn() as conn:
+        u_row = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+        vehicles = [dict(r) for r in conn.execute("SELECT * FROM vehicles WHERE user_id = ?", (uid,)).fetchall()]
+        bookings = [dict(r) for r in conn.execute("SELECT * FROM bookings WHERE user_id = ? ORDER BY created_at DESC", (uid,)).fetchall()]
+        sessions = [dict(r) for r in conn.execute("SELECT * FROM sessions WHERE user_id = ? ORDER BY created_at DESC", (uid,)).fetchall()]
+        ratings = [dict(r) for r in conn.execute("SELECT * FROM ratings WHERE user_id = ? ORDER BY created_at DESC", (uid,)).fetchall()]
+        consents = [dict(r) for r in conn.execute("SELECT * FROM user_consents WHERE user_id = ? ORDER BY created_at DESC", (uid,)).fetchall()]
+        grievances = [dict(r) for r in conn.execute("SELECT * FROM grievances WHERE user_id = ? ORDER BY created_at DESC", (uid,)).fetchall()]
+        hosts = []
+        for h in conn.execute("SELECT * FROM hosts_stations WHERE owner_user_id = ?", (uid,)).fetchall():
+            hd = dict(h)
+            hd.pop("host_token", None)
+            hd["host_upi_id_masked"] = mask_upi(hd.pop("host_upi_id", None))
+            hosts.append(hd)
+
+    return {
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "schema_version": "dpdp-export-v1",
+        "profile": serialize_user(u_row),
+        "age_confirmed_18_plus": bool(u_row["age_confirmed_18_plus"]) if u_row else False,
+        "consents": consents,
+        "vehicles": vehicles,
+        "bookings": bookings,
+        "sessions": sessions,
+        "ratings": ratings,
+        "host_stations": hosts,
+        "grievances": grievances,
+    }
+
+
+@profile_router.get("/consents")
+def get_my_consents(user: dict[str, Any] = Depends(get_current_user)):
+    uid = user["id"]
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM user_consents WHERE user_id = ? ORDER BY created_at DESC",
+            (uid,),
+        ).fetchall()
+    latest: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        p = r["purpose"]
+        if p not in latest:
+            latest[p] = {**dict(r), "granted": bool(r["granted"])}
+    return {
+        "consent_version": CONSENT_VERSION,
+        "purposes": ALLOWED_CONSENT_PURPOSES,
+        "current": latest,
+        "history": [{**dict(r), "granted": bool(r["granted"])} for r in rows[:30]],
+    }
+
+
+@profile_router.post("/consents")
+def update_my_consent(body: ConsentUpdateRequest, request: Request, user: dict[str, Any] = Depends(get_current_user)):
+    uid = user["id"]
+    ip = get_client_ip(request)
+    with get_conn() as conn:
+        record_user_consent_rows(
+            conn,
+            uid,
+            [body.purpose],
+            granted=body.granted,
+            consent_text=f"User {'granted' if body.granted else 'withdrew'} consent for {body.purpose}.",
+            ip_address=ip,
+            version=sanitize_text(body.version, max_len=32) or CONSENT_VERSION,
+        )
+    return {"ok": True, "purpose": body.purpose, "granted": body.granted, "version": CONSENT_VERSION}
+
+
+@privacy_router.get("/grievance-info")
+def grievance_info():
+    return {
+        "officer_name": os.environ.get("GRIEVANCE_OFFICER_NAME", "<GRIEVANCE_OFFICER_NAME>"),
+        "officer_email": os.environ.get("GRIEVANCE_OFFICER_EMAIL", "<EMAIL>"),
+        "acknowledgement_sla": "24 hours",
+        "resolution_sla": "15 days (DPDP Act, 2023)",
+    }
+
+
+@privacy_router.post("/grievance")
+def submit_grievance(
+    body: GrievanceRequest,
+    request: Request,
+    authorization: Optional[str] = Header(default=None),
+):
+    ip = get_client_ip(request)
+    grievance_rate_limiter.consume(ip, "Too many grievance submissions. Please wait before submitting again.")
+    verify_turnstile_token(body.cf_turnstile_response, ip, expected_action="grievance")
+
+    email = sanitize_text(body.email, max_len=160).lower()
+    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+        raise HTTPException(status_code=422, detail="Enter a valid contact email address.")
+
+    uid: Optional[str] = None
+    tok = _extract_user_jwt(request, authorization)
+    if tok:
+        try:
+            import jwt as pyjwt
+            payload = pyjwt.decode(tok, _user_jwt_secret(), algorithms=[JWT_ALGORITHM])
+            if payload.get("scope") == "user" and payload.get("role") == "user":
+                uid = payload.get("sub")
+        except Exception:
+            uid = None
+
+    gid = f"GRV-{uuid.uuid4().hex[:8].upper()}"
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO grievances (
+                grievance_id, user_id, name, email, category, subject, message, status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?)
+            """,
+            (gid, uid, body.name, email, body.category, body.subject, body.message, now_iso),
+        )
+    return {
+        "ok": True,
+        "grievance_id": gid,
+        "status": "open",
+        "message": "Your grievance has been logged with the VoltRoute Grievance Officer.",
+    }

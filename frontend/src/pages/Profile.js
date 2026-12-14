@@ -7,12 +7,14 @@ import {
   Car,
   CheckCircle2,
   CreditCard,
+  Download,
   IndianRupee,
   Leaf,
   LifeBuoy,
   LogOut,
   Plus,
   Settings,
+  ShieldCheck,
   Star,
   Store,
   Trash2,
@@ -38,12 +40,15 @@ import {
   createVehicle,
   deleteProfileAccount,
   deleteVehicle,
+  exportProfileData,
+  fetchConsents,
   fetchProfileBookings,
   fetchProfileEarnings,
   fetchProfileHosts,
   fetchProfileSessions,
   fetchProfileStats,
   fetchVehicles,
+  updateConsent,
   updateHostStation,
   updateProfile,
   updateVehicle,
@@ -72,6 +77,8 @@ export default function Profile() {
   const [sessions, setSessions] = useState([]);
   const [hosts, setHosts] = useState([]);
   const [earnings, setEarnings] = useState(null);
+  const [consents, setConsents] = useState({});
+  const [exportingData, setExportingData] = useState(false);
 
   const [profileForm, setProfileForm] = useState({ name: "", phone: "", language: "en", notification_prefs: {} });
   const [savingProfile, setSavingProfile] = useState(false);
@@ -94,18 +101,20 @@ export default function Profile() {
     if (!user) return;
     setLoading(true);
     try {
-      const [sRes, vRes, bRes, sesRes, hRes] = await Promise.all([
+      const [sRes, vRes, bRes, sesRes, hRes, cRes] = await Promise.all([
         fetchProfileStats(),
         fetchVehicles(),
         fetchProfileBookings(),
         fetchProfileSessions(),
         fetchProfileHosts(),
+        fetchConsents().catch(() => ({ current: {} })),
       ]);
       setStats(sRes);
       setVehicles(vRes);
       setBookings(bRes);
       setSessions(sesRes);
       setHosts(hRes);
+      setConsents(cRes?.current || {});
       if (hRes.length > 0 || user.role === "host" || user.role === "both") {
         try {
           setEarnings(await fetchProfileEarnings());
@@ -553,6 +562,84 @@ export default function Profile() {
                   />
                 </div>
               ))}
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs space-y-4 sm:p-6">
+            <div>
+              <h2 className="font-['Outfit'] text-lg font-bold text-stone-900">Privacy, Consents &amp; Your Data (DPDP Act)</h2>
+              <p className="mt-0.5 text-xs text-stone-500">
+                Withdraw optional processing consents anytime or download a portable JSON copy of all personal &amp; transaction data.
+              </p>
+            </div>
+
+            <div className="space-y-3 border-t border-stone-100 pt-4">
+              {[
+                ["location_charging", "GPS & Location Sharing for Charger Discovery"],
+                ["phone_booking_host", "Phone Contact Sharing on Booking Acceptance"],
+                ["essential_cookies", "Essential Authentication Session Cookie Notice"],
+              ].map(([purpose, label]) => {
+                const isGranted = consents?.[purpose]?.granted ?? false;
+                return (
+                  <div key={purpose} className="flex items-center justify-between gap-4">
+                    <span className="text-sm text-stone-700">{label}</span>
+                    <Switch
+                      checked={Boolean(isGranted)}
+                      onCheckedChange={async (checked) => {
+                        try {
+                          await updateConsent({ purpose, granted: checked });
+                          setConsents((prev) => ({
+                            ...prev,
+                            [purpose]: { ...(prev?.[purpose] || {}), granted: checked },
+                          }));
+                          toast.success(checked ? "Consent recorded" : "Consent withdrawn");
+                        } catch {
+                          toast.error("Could not update consent");
+                        }
+                      }}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 border-t border-stone-100 pt-4">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={exportingData}
+                onClick={async () => {
+                  setExportingData(true);
+                  try {
+                    const data = await exportProfileData();
+                    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = `voltroute-data-${user?.id || "export"}.json`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    toast.success("Downloaded personal data archive (JSON)");
+                  } catch {
+                    toast.error("Could not export your data");
+                  } finally {
+                    setExportingData(false);
+                  }
+                }}
+                className="rounded-xl text-xs font-semibold"
+              >
+                <Download size={14} className="mr-1.5 text-emerald-600" />
+                {exportingData ? "Preparing Export…" : "Download My Data (JSON)"}
+              </Button>
+              <Link
+                to="/grievance"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 px-3.5 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+              >
+                <ShieldCheck size={14} className="text-emerald-600" /> Grievance Officer
+              </Link>
+              <Link to="/privacy" className="text-xs font-semibold text-emerald-700 hover:underline">
+                Privacy Policy →
+              </Link>
             </div>
           </div>
 

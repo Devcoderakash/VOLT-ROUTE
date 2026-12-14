@@ -1,5 +1,6 @@
 import { MapPin, Zap, Users, Clock, Star, Route, DollarSign, Navigation, ShieldCheck, Phone, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { resolveMediaUrl } from "@/lib/api";
 
 const StationDetail = ({ station, onBook, emergency }) => {
   if (!station) {
@@ -22,7 +23,7 @@ const StationDetail = ({ station, onBook, emergency }) => {
     <div data-testid="station-detail" className="sticky top-20 overflow-hidden rounded-2xl border border-stone-200/90 bg-white shadow-xs">
       <div className="relative h-40 w-full overflow-hidden bg-stone-900">
         <img
-          src={station.image}
+          src={resolveMediaUrl(station.photo_url || station.image)}
           alt={station.name}
           className="h-full w-full object-cover opacity-90 transition-opacity"
           onError={(e) => { e.currentTarget.src = "https://images.unsplash.com/photo-1671785253964-bdb43087ed99?auto=format&fit=crop&w=800&q=80"; }}

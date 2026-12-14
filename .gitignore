@@ -4,9 +4,15 @@
 *.env
 !.env.example
 !backend/.env.example
+!frontend/.env.example
 credentials.json
+*service-account*.json
+*firebase-adminsdk*.json
 *.pem
 *.key
+*.jks
+*.keystore
+key.properties
 .credentials
 
 # Dependencies

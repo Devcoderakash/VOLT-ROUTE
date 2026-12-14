@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { Eye, EyeOff, Lock, ShieldCheck, Zap } from "lucide-react";
@@ -15,6 +15,22 @@ export default function AdminLogin() {
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+
+  useEffect(() => {
+    let meta = document.querySelector('meta[name="robots"]');
+    const created = !meta;
+    const prev = meta?.getAttribute("content") || "";
+    if (!meta) {
+      meta = document.createElement("meta");
+      meta.setAttribute("name", "robots");
+      document.head.appendChild(meta);
+    }
+    meta.setAttribute("content", "noindex, nofollow");
+    return () => {
+      if (created) meta?.remove();
+      else meta?.setAttribute("content", prev);
+    };
+  }, []);
 
   if (isAdminSessionValid()) {
     return <Navigate to={location.state?.from || "/admin"} replace />;

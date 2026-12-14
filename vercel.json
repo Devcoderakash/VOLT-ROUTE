@@ -12,7 +12,19 @@
           "source": "/downloads/(.*)\\.apk",
           "headers": [
             { "key": "Content-Type", "value": "application/vnd.android.package-archive" },
-            { "key": "Content-Disposition", "value": "attachment" }
+            { "key": "Content-Disposition", "value": "attachment" },
+            { "key": "X-Content-Type-Options", "value": "nosniff" }
+          ]
+        },
+        {
+          "source": "/(.*)",
+          "headers": [
+            { "key": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains; preload" },
+            { "key": "X-Content-Type-Options", "value": "nosniff" },
+            { "key": "X-Frame-Options", "value": "DENY" },
+            { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+            { "key": "Permissions-Policy", "value": "geolocation=(self), camera=(), microphone=()" },
+            { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.tile.openstreetmap.org https://tile.openstreetmap.org https://tile.openstreetmap.de https://*.googleusercontent.com https://images.pexels.com https://images.unsplash.com https://volt-route.onrender.com https://unpkg.com; connect-src 'self' https://volt-route.onrender.com https://accounts.google.com https://challenges.cloudflare.com; frame-src 'self' https://accounts.google.com https://challenges.cloudflare.com; frame-ancestors 'none'; object-src 'none'; base-uri 'self'" }
           ]
         }
       ],

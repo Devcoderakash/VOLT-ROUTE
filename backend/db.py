@@ -622,6 +622,7 @@ def _migrate_legacy_users_table(conn: sqlite3.Connection) -> None:
                 ("is_deleted", "INTEGER NOT NULL DEFAULT 0"),
                 ("deleted_at", "TEXT"),
                 ("password_hash", "TEXT"),
+                ("age_confirmed_18_plus", "INTEGER NOT NULL DEFAULT 0"),
             ],
         )
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub)")
@@ -673,6 +674,18 @@ def _migrate_legacy_users_table(conn: sqlite3.Connection) -> None:
 def _run_migrations(conn: Any) -> None:
     if not getattr(conn, "is_postgres", False):
         _migrate_legacy_users_table(conn)
+    else:
+        _add_missing_columns(
+            conn,
+            "users",
+            [
+                ("password_hash", "TEXT"),
+                ("blocked_reason", "TEXT"),
+                ("is_deleted", "INTEGER NOT NULL DEFAULT 0"),
+                ("deleted_at", "TEXT"),
+                ("age_confirmed_18_plus", "INTEGER NOT NULL DEFAULT 0"),
+            ],
+        )
 
     host_added = _add_missing_columns(
         conn,
@@ -881,7 +894,7 @@ def init_db(seed_demos: bool = True) -> None:
         if getattr(conn, "is_postgres", False):
             # Fast-path for serverless cold starts: verify schema, settings, admin, and MVP seed
             # in ONE SQL round-trip instead of re-running ~60 DDL/seed queries per cold lambda.
-            _PG_SCHEMA_MARKER = "pg_schema_v2_ready"
+            _PG_SCHEMA_MARKER = "pg_schema_v3_ready"
             fast = None
             try:
                 fast = conn._conn.execute(
@@ -931,6 +944,7 @@ def init_db(seed_demos: bool = True) -> None:
                     ("blocked_reason", "TEXT"),
                     ("is_deleted", "INTEGER NOT NULL DEFAULT 0"),
                     ("deleted_at", "TEXT"),
+                    ("age_confirmed_18_plus", "INTEGER NOT NULL DEFAULT 0"),
                 ],
             )
         else:
@@ -1018,7 +1032,8 @@ def init_db(seed_demos: bool = True) -> None:
                 language TEXT NOT NULL DEFAULT 'en',
                 notification_prefs TEXT NOT NULL DEFAULT '{json.dumps(DEFAULT_NOTIFICATION_PREFS)}',
                 is_deleted INTEGER NOT NULL DEFAULT 0,
-                deleted_at TEXT
+                deleted_at TEXT,
+                age_confirmed_18_plus INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS vehicles (
@@ -1138,6 +1153,43 @@ def init_db(seed_demos: bool = True) -> None:
                 remaining_range_km REAL NOT NULL DEFAULT 0.0,
                 best_station_id TEXT,
                 is_rescue INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS user_consents (
+                consent_id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                purpose TEXT NOT NULL,
+                version TEXT NOT NULL,
+                granted INTEGER NOT NULL DEFAULT 1,
+                consent_text TEXT,
+                ip_address TEXT,
+                created_at TEXT NOT NULL,
+                withdrawn_at TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS grievances (
+                grievance_id TEXT PRIMARY KEY,
+                user_id TEXT,
+                name TEXT NOT NULL,
+                email TEXT NOT NULL,
+                category TEXT NOT NULL,
+                subject TEXT NOT NULL,
+                message TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'open',
+                officer_note TEXT,
+                created_at TEXT NOT NULL,
+                resolved_at TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS host_photos (
+                photo_id TEXT PRIMARY KEY,
+                filename TEXT NOT NULL UNIQUE,
+                owner_user_id TEXT NOT NULL,
+                station_id TEXT,
+                mime_type TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                content_b64 TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
             """
@@ -1280,7 +1332,7 @@ def init_db(seed_demos: bool = True) -> None:
             conn.execute(
                 """
                 INSERT INTO settings (key, value_json, updated_at, updated_by)
-                VALUES ('pg_schema_v2_ready', '1', ?, 'system')
+                VALUES ('pg_schema_v3_ready', '1', ?, 'system')
                 ON CONFLICT(key) DO NOTHING
                 """,
                 (now,),

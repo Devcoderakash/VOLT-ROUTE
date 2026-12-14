@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { ShieldCheck, Zap } from "lucide-react";
 import { toast } from "sonner";
@@ -9,6 +10,8 @@ export default function Login() {
   const navigate = useNavigate();
   const location = useLocation();
   const redirectTo = location.state?.from || "/profile";
+  const [age18Plus, setAge18Plus] = useState(false);
+  const [dpdpConsent, setDpdpConsent] = useState(false);
 
   if (!loading && user) {
     return <Navigate to={redirectTo} replace />;
@@ -27,14 +30,44 @@ export default function Login() {
           </div>
         </div>
 
-        <p className="mb-5 text-sm text-stone-600">
+        <p className="mb-4 text-sm text-stone-600">
           Browsing charging stations is open to guests. Sign in with Google or email to reserve slots, manage saved vehicles, rate stations, or host a charger.
         </p>
+
+        <div className="mb-4 space-y-2 rounded-2xl border border-stone-200 bg-stone-50/70 p-3 text-xs text-stone-700">
+          <label className="flex cursor-pointer items-start gap-2">
+            <input
+              type="checkbox"
+              data-testid="login-age-18-check"
+              checked={age18Plus}
+              onChange={(e) => setAge18Plus(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded border-stone-300 text-emerald-600"
+            />
+            <span>I confirm I am <strong>18 years or older</strong> (required for new registrations).</span>
+          </label>
+          <label className="flex cursor-pointer items-start gap-2">
+            <input
+              type="checkbox"
+              data-testid="login-dpdp-consent-check"
+              checked={dpdpConsent}
+              onChange={(e) => setDpdpConsent(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded border-stone-300 text-emerald-600"
+            />
+            <span>
+              I give explicit consent to collect &amp; process my name, email, location, and phone per the{" "}
+              <Link to="/privacy" className="font-semibold text-emerald-700 underline">Privacy Policy</Link> (withdraw anytime).
+            </span>
+          </label>
+        </div>
 
         <div className="space-y-4">
           <GoogleSignInWidget
             onAuthenticated={(idToken) =>
-              login(idToken)
+              login({
+                id_token: idToken,
+                age_confirmed_18_plus: age18Plus || undefined,
+                consent_accepted: dpdpConsent || undefined,
+              })
                 .then(() => navigate(redirectTo, { replace: true }))
                 .catch(() => {})
             }
@@ -45,7 +78,14 @@ export default function Login() {
             <span className="mx-3 shrink text-[11px] font-medium uppercase text-stone-400">or</span>
             <div className="grow border-t border-stone-200" />
           </div>
-          <EmailAuthForm onComplete={() => navigate(redirectTo, { replace: true })} />
+          <EmailAuthForm
+            age18Plus={age18Plus}
+            dpdpConsent={dpdpConsent}
+            onRequireConsent={() =>
+              toast.error("Please tick the 18+ age and Privacy Consent boxes above before creating an account.")
+            }
+            onComplete={() => navigate(redirectTo, { replace: true })}
+          />
           {authBusy && <p className="text-center text-xs font-medium text-emerald-700">Completing sign-in…</p>}
         </div>
 
@@ -55,10 +95,14 @@ export default function Login() {
             Requested scopes: basic profile (<code>openid</code>, <code>email</code>, <code>profile</code>). Read our{" "}
             <Link to="/privacy" className="font-semibold text-emerald-700 underline">
               Privacy Policy
-            </Link>{" "}
-            and{" "}
+            </Link>
+            ,{" "}
             <Link to="/terms" className="font-semibold text-emerald-700 underline">
               Terms of Service
+            </Link>
+            , and{" "}
+            <Link to="/grievance" className="font-semibold text-emerald-700 underline">
+              Grievance Officer
             </Link>
             .
           </span>

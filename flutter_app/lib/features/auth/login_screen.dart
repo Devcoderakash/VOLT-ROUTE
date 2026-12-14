@@ -31,6 +31,8 @@ class _LoginScreenState extends State<LoginScreen> {
 
   bool _isSignUp = false;
   bool _obscure = true;
+  bool _age18Confirmed = false;
+  bool _dpdpConsent = false;
 
   @override
   void dispose() {
@@ -43,12 +45,22 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _submitEmail(AuthProvider auth) async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (_isSignUp && (!_age18Confirmed || !_dpdpConsent)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please confirm you are 18+ and accept the Privacy Consent to register.'),
+        ),
+      );
+      return;
+    }
     final ok = _isSignUp
         ? await auth.registerWithEmail(
             name: _nameCtrl.text,
             email: _emailCtrl.text,
             password: _passCtrl.text,
             phone: _phoneCtrl.text,
+            ageConfirmed18Plus: _age18Confirmed,
+            consentAccepted: _dpdpConsent,
           )
         : await auth.loginWithEmail(
             email: _emailCtrl.text,
@@ -60,7 +72,10 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _googleSignIn(AuthProvider auth) async {
-    final ok = await auth.signInWithGoogle();
+    final ok = await auth.signInWithGoogle(
+      ageConfirmed18Plus: _age18Confirmed ? true : null,
+      consentAccepted: _dpdpConsent ? true : null,
+    );
     if (ok && mounted) {
       widget.onAuthSuccess?.call();
     }
@@ -369,6 +384,29 @@ class _LoginScreenState extends State<LoginScreen> {
                                 prefixIcon: Icon(Icons.phone_outlined),
                               ),
                             ),
+                            const SizedBox(height: 10),
+                            CheckboxListTile(
+                              contentPadding: EdgeInsets.zero,
+                              dense: true,
+                              controlAffinity: ListTileControlAffinity.leading,
+                              value: _age18Confirmed,
+                              onChanged: (v) => setState(() => _age18Confirmed = v ?? false),
+                              title: Text(
+                                'I confirm I am 18 years or older',
+                                style: VoltTheme.body(size: 12.5, color: VoltColors.ink),
+                              ),
+                            ),
+                            CheckboxListTile(
+                              contentPadding: EdgeInsets.zero,
+                              dense: true,
+                              controlAffinity: ListTileControlAffinity.leading,
+                              value: _dpdpConsent,
+                              onChanged: (v) => setState(() => _dpdpConsent = v ?? false),
+                              title: Text(
+                                'I consent to VoltRoute processing my name, email, GPS & phone per the Privacy Policy (withdraw anytime).',
+                                style: VoltTheme.body(size: 12, color: VoltColors.inkSecondary),
+                              ),
+                            ),
                           ],
                         ],
                       ),
@@ -452,6 +490,14 @@ class _LoginScreenState extends State<LoginScreen> {
                     onPressed: () => showLegalSheet(context, isTerms: true),
                     child: Text(
                       'Terms of Service',
+                      style: VoltTheme.body(size: 12.5, color: VoltColors.emeraldBright),
+                    ),
+                  ),
+                  Text('·', style: VoltTheme.body(color: VoltColors.inkMuted)),
+                  TextButton(
+                    onPressed: () => showGrievanceSheet(context, auth.api),
+                    child: Text(
+                      'Grievance Officer',
                       style: VoltTheme.body(size: 12.5, color: VoltColors.emeraldBright),
                     ),
                   ),

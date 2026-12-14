@@ -44,7 +44,8 @@ CREATE TABLE IF NOT EXISTS public.users (
     language TEXT NOT NULL DEFAULT 'en',
     notification_prefs TEXT NOT NULL DEFAULT '{"booking_updates": true, "rescue_alerts": true, "promos": false}',
     is_deleted INTEGER NOT NULL DEFAULT 0,
-    deleted_at TEXT
+    deleted_at TEXT,
+    age_confirmed_18_plus INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS public.hosts_stations (
@@ -204,6 +205,43 @@ CREATE TABLE IF NOT EXISTS public.recommendation_events (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS public.user_consents (
+    consent_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    purpose TEXT NOT NULL,
+    version TEXT NOT NULL,
+    granted INTEGER NOT NULL DEFAULT 1,
+    consent_text TEXT,
+    ip_address TEXT,
+    created_at TEXT NOT NULL,
+    withdrawn_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS public.grievances (
+    grievance_id TEXT PRIMARY KEY,
+    user_id TEXT REFERENCES public.users(id) ON DELETE SET NULL,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL,
+    category TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    message TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',
+    officer_note TEXT,
+    created_at TEXT NOT NULL,
+    resolved_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS public.host_photos (
+    photo_id TEXT PRIMARY KEY,
+    filename TEXT NOT NULL UNIQUE,
+    owner_user_id TEXT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    station_id TEXT,
+    mime_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    content_b64 TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 -- Foreign key & query performance indexes
 CREATE INDEX IF NOT EXISTS idx_hosts_owner_user_id ON public.hosts_stations (owner_user_id);
 CREATE INDEX IF NOT EXISTS idx_hosts_status_verif ON public.hosts_stations (verification_status, host_status);
@@ -219,6 +257,9 @@ CREATE INDEX IF NOT EXISTS idx_ratings_user_id ON public.ratings (user_id);
 CREATE INDEX IF NOT EXISTS idx_reports_station_status ON public.reports (station_id, status);
 CREATE INDEX IF NOT EXISTS idx_reports_user_id ON public.reports (user_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON public.audit_logs (created_at);
+CREATE INDEX IF NOT EXISTS idx_user_consents_user_id ON public.user_consents (user_id);
+CREATE INDEX IF NOT EXISTS idx_grievances_user_id ON public.grievances (user_id);
+CREATE INDEX IF NOT EXISTS idx_host_photos_owner ON public.host_photos (owner_user_id);
 
 -- Enable Row Level Security on all tables in exposed public schema.
 -- Backend connects server-side with privileged Postgres connection; direct anon/authenticated Data API access is locked down.
@@ -234,5 +275,8 @@ ALTER TABLE public.admins ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.recommendation_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.user_consents ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.grievances ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.host_photos ENABLE ROW LEVEL SECURITY;
 
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;

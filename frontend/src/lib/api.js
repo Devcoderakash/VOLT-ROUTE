@@ -8,6 +8,14 @@ const BACKEND_URL =
       : "http://localhost:8000";
 export const API = `${BACKEND_URL}/api`;
 
+export const resolveMediaUrl = (url) => {
+  if (!url) return "";
+  const raw = String(url).trim();
+  if (raw.startsWith("http://") || raw.startsWith("https://")) return raw;
+  if (raw.startsWith("/api/")) return `${BACKEND_URL}${raw}`;
+  return raw;
+};
+
 const HOST_AUTH_KEY = "voltroute_host_auth";
 const USER_TOKEN_KEY = "voltroute_user_token";
 let inMemoryUserToken = null;
@@ -105,16 +113,24 @@ export const explainRecommendation = (payload) => api.post("/explain", payload).
 export const fetchAnalytics = () => api.get("/analytics").then((r) => r.data);
 
 // User Auth (Google + Email/Password)
-export const signInWithGoogle = (id_token) => api.post("/auth/google", { id_token }).then((r) => r.data);
+export const signInWithGoogle = (payload) => {
+  const body = typeof payload === "string" ? { id_token: payload } : payload;
+  return api.post("/auth/google", body).then((r) => r.data);
+};
 export const loginWithEmail = (payload) => api.post("/auth/login", payload).then((r) => r.data);
 export const registerWithEmail = (payload) => api.post("/auth/register", payload).then((r) => r.data);
 export const fetchAuthMe = () => api.get("/auth/me").then((r) => r.data);
 export const logoutUser = () => api.post("/auth/logout").then((r) => r.data);
 
-// Profile & Vehicles
+// Profile, Vehicles & DPDP Rights
 export const fetchProfile = () => api.get("/profile").then((r) => r.data);
 export const updateProfile = (payload) => api.patch("/profile", payload).then((r) => r.data);
 export const deleteProfileAccount = () => api.delete("/profile").then((r) => r.data);
+export const exportProfileData = () => api.get("/profile/export").then((r) => r.data);
+export const fetchConsents = () => api.get("/profile/consents").then((r) => r.data);
+export const updateConsent = (payload) => api.post("/profile/consents", payload).then((r) => r.data);
+export const fetchGrievanceInfo = () => api.get("/privacy/grievance-info").then((r) => r.data);
+export const submitGrievance = (payload) => api.post("/privacy/grievance", payload).then((r) => r.data);
 export const fetchVehicles = () => api.get("/profile/vehicles").then((r) => r.data);
 export const createVehicle = (payload) => api.post("/profile/vehicles", payload).then((r) => r.data);
 export const updateVehicle = (id, payload) => api.patch(`/profile/vehicles/${id}`, payload).then((r) => r.data);
@@ -135,6 +151,13 @@ export const rateStation = (stationId, payload) => api.post(`/stations/${station
 export const reportStation = (stationId, payload) => api.post(`/stations/${stationId}/report`, payload).then((r) => r.data);
 
 // Protected Host Operations
+export const uploadHostPhoto = (file) => {
+  const fd = new FormData();
+  fd.append("file", file);
+  return api
+    .post("/host/upload-photo", fd, { headers: { "Content-Type": "multipart/form-data" } })
+    .then((r) => r.data);
+};
 export const registerHost = (payload) => api.post("/host/register", payload).then((r) => r.data);
 export const loginHost = (payload) => api.post("/host/login", payload).then((r) => r.data);
 export const fetchHostDashboard = (stationId, token) =>

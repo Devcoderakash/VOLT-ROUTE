@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { CheckCircle2, Info, MapPin, ShieldCheck, UserCheck, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { fetchAdminHosts, rejectAdminHost, requestHostInfo, verifyAdminHost } from "@/admin/adminApi";
+import { resolveMediaUrl } from "@/lib/api";
 import {
   CardsSkeleton,
   ConfirmActionDialog,
@@ -103,7 +104,7 @@ export default function HostVerificationPage() {
                 {host.photo_url && (
                   <div className="relative h-40 w-full bg-stone-100">
                     <img
-                      src={host.photo_url}
+                      src={resolveMediaUrl(host.photo_url)}
                       alt={host.name}
                       className="h-full w-full object-cover"
                     />

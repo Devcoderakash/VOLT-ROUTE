@@ -32,6 +32,7 @@ import {
   updateAdminStation,
   verifyAdminHost,
 } from "@/admin/adminApi";
+import { resolveMediaUrl } from "@/lib/api";
 import {
   ConfirmActionDialog,
   EmptyState,
@@ -602,7 +603,7 @@ export default function HostsAndStationsPage() {
             <div className="mt-4 space-y-5 text-sm">
               {hostDrawer.host.photo_url && (
                 <img
-                  src={hostDrawer.host.photo_url}
+                  src={resolveMediaUrl(hostDrawer.host.photo_url)}
                   alt={hostDrawer.host.name}
                   className="h-44 w-full rounded-xl object-cover"
                 />

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
   Activity,
@@ -38,6 +38,22 @@ export default function AdminLayout() {
   const session = getAdminSession();
   const admin = session?.admin || { name: "Admin", email: "", role: "moderator" };
   const isSuper = admin.role === "super_admin";
+
+  useEffect(() => {
+    let meta = document.querySelector('meta[name="robots"]');
+    const created = !meta;
+    const prev = meta?.getAttribute("content") || "";
+    if (!meta) {
+      meta = document.createElement("meta");
+      meta.setAttribute("name", "robots");
+      document.head.appendChild(meta);
+    }
+    meta.setAttribute("content", "noindex, nofollow");
+    return () => {
+      if (created) meta?.remove();
+      else meta?.setAttribute("content", prev);
+    };
+  }, []);
 
   const visibleNav = NAV_ITEMS.filter((item) => !item.superOnly || isSuper);
 

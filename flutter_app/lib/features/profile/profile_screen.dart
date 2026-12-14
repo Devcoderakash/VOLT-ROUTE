@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -330,7 +333,85 @@ class ProfileScreen extends StatelessWidget {
           _HostWebsiteCard(onTap: () => _openHostWebsite(context)),
           const SizedBox(height: 14),
 
-          // Legal + Account Actions
+          // Legal, DPDP Consents & Account Actions
+          Card(
+            clipBehavior: Clip.antiAlias,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('DPDP Data & Consent Rights', style: VoltTheme.display(size: 16)),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Export your portable personal JSON data, manage processing consents, or reach our Grievance Officer.',
+                    style: VoltTheme.body(size: 12, color: VoltColors.inkMuted),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            try {
+                              final data = await auth.api.exportProfileData();
+                              final jsonStr = const JsonEncoder.withIndent('  ').convert(data);
+                              if (!context.mounted) return;
+                              await showDialog<void>(
+                                context: context,
+                                builder: (ctx) => AlertDialog(
+                                  title: Text('My VoltRoute Data (JSON)', style: VoltTheme.display(size: 18)),
+                                  content: SizedBox(
+                                    width: double.maxFinite,
+                                    height: 260,
+                                    child: SingleChildScrollView(
+                                      child: SelectableText(
+            jsonStr,
+            style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+          ),
+                                    ),
+                                  ),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () {
+                                        Clipboard.setData(ClipboardData(text: jsonStr));
+                                        Navigator.pop(ctx);
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          const SnackBar(content: Text('Copied JSON export to clipboard')),
+                                        );
+                                      },
+                                      child: const Text('Copy JSON'),
+                                    ),
+                                    TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+                                  ],
+                                ),
+                              );
+                            } catch (e) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+                              }
+                            }
+                          },
+                          icon: const Icon(Icons.download_rounded, size: 18),
+                          label: const Text('Export JSON'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => showGrievanceSheet(context, auth.api),
+                          icon: const Icon(Icons.support_agent_rounded, size: 18),
+                          label: const Text('Grievance'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+
           Row(
             children: [
               Expanded(

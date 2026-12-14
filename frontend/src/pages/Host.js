@@ -11,10 +11,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { TurnstileWidget } from "@/components/TurnstileWidget";
 import {
   acceptBooking, completeSession, declineBooking, fetchHostDashboard,
-  fetchHostRequests, fetchProfileHosts, getHostAuth, loginHost, registerHost, setHostAuth,
-  startSession, updateHostStation,
+  fetchHostRequests, fetchProfileHosts, getHostAuth, loginHost, registerHost, resolveMediaUrl, setHostAuth,
+  startSession, updateHostStation, uploadHostPhoto,
 } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { toast } from "sonner";
@@ -184,7 +185,11 @@ const HostRegistration = ({ defaultUser, onRegistered }) => {
     safety_evse: false,
     safety_mcb: false,
     terms_accepted: false,
+    location_consent: false,
+    phone_consent: false,
   });
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [locating, setLocating] = useState(false);
   const [loginData, setLoginData] = useState({ station_id: "", host_phone: "" });
@@ -218,16 +223,23 @@ const HostRegistration = ({ defaultUser, onRegistered }) => {
     );
   };
 
-  const handlePhotoUpload = (e) => {
+  const handlePhotoUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 1.5 * 1024 * 1024) {
-      toast.error("Please choose an image smaller than 1.5 MB");
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error("Please choose a JPG, PNG, or WebP image smaller than 5 MB");
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => setForm((f) => ({ ...f, photo_url: String(reader.result || "") }));
-    reader.readAsDataURL(file);
+    setUploadingPhoto(true);
+    try {
+      const uploaded = await uploadHostPhoto(file);
+      setForm((f) => ({ ...f, photo_url: uploaded.photo_url }));
+      toast.success("Photo verified & uploaded (EXIF GPS stripped)");
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Invalid photo file (JPG, PNG, or WebP up to 5 MB)");
+    } finally {
+      setUploadingPhoto(false);
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -257,6 +269,10 @@ const HostRegistration = ({ defaultUser, onRegistered }) => {
       toast.error("Please confirm all electrical safety checks and terms");
       return;
     }
+    if (!form.location_consent || !form.phone_consent) {
+      toast.error("Please confirm both explicit DPDP consents to publish station coordinates and phone");
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -267,6 +283,7 @@ const HostRegistration = ({ defaultUser, onRegistered }) => {
         lat: Number(form.lat),
         lng: Number(form.lng),
         photo_url: form.photo_url || null,
+        cf_turnstile_response: turnstileToken || undefined,
       });
       toast.success(`Host station registered (${res.station_id})!`);
       onRegistered(res);
@@ -473,12 +490,21 @@ const HostRegistration = ({ defaultUser, onRegistered }) => {
             <Input type="time" value={form.open_to} onChange={(e) => setForm((f) => ({ ...f, open_to: e.target.value }))} className="mt-1.5 h-10 rounded-xl" />
           </div>
           <div>
-            <Label className="text-xs font-semibold text-stone-700">Station Photo (optional)</Label>
+            <Label className="text-xs font-semibold text-stone-700">Station Photo (JPG/PNG/WebP · max 5 MB)</Label>
             <label className="mt-1.5 flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-stone-200 bg-stone-50 px-3 text-xs font-medium text-stone-700 hover:bg-stone-100">
               <Upload size={14} className="text-emerald-600" />
-              <span className="truncate">{form.photo_url ? "Photo attached ✓" : "Upload photo"}</span>
-              <input type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
+              <span className="truncate">
+                {uploadingPhoto ? "Uploading…" : form.photo_url ? "Photo uploaded (EXIF stripped) ✓" : "Upload photo"}
+              </span>
+              <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handlePhotoUpload} className="hidden" />
             </label>
+            {form.photo_url && (
+              <img
+                src={resolveMediaUrl(form.photo_url)}
+                alt="Uploaded station preview"
+                className="mt-2 h-16 w-28 rounded-lg border border-stone-200 object-cover"
+              />
+            )}
           </div>
         </div>
 
@@ -492,6 +518,8 @@ const HostRegistration = ({ defaultUser, onRegistered }) => {
             ["safety_evse", "Proper 15A industrial/domestic socket or dedicated EVSE is installed"],
             ["safety_mcb", "MCB / RCCB circuit breaker protection is installed"],
             ["terms_accepted", "I accept VoltRoute Host Safety Terms & accurate pricing policy"],
+            ["location_consent", "I consent to display my pinned station coordinates to EV drivers on the map"],
+            ["phone_consent", "I consent to share my phone number with a driver only after I accept their booking"],
           ].map(([key, label]) => (
             <label key={key} className="flex cursor-pointer items-center gap-2.5 text-xs text-stone-700">
               <input
@@ -505,6 +533,8 @@ const HostRegistration = ({ defaultUser, onRegistered }) => {
             </label>
           ))}
         </div>
+
+        <TurnstileWidget action="host_register" onToken={setTurnstileToken} />
 
         <Button
           type="submit"

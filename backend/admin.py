@@ -1,11 +1,10 @@
 """Secure Admin API router, JWT auth, IP rate-limiting, audit logging, and analytics."""
 import csv
 import io
+import logging
 import math
 import os
 import secrets
-import threading
-import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, Optional
@@ -13,7 +12,7 @@ from typing import Any, Literal, Optional
 import jwt
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from db import (
     bootstrap_initial_admin,
@@ -24,76 +23,37 @@ from db import (
     update_app_settings,
     verify_password,
 )
+from security import (
+    SlidingRateLimiter,
+    get_client_ip,
+    is_production_env,
+    sanitize_text,
+    verify_turnstile_token,
+)
 
+logger = logging.getLogger("voltroute.admin")
 admin_router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRY_HOURS = 8
 _EPHEMERAL_JWT_SECRET = secrets.token_hex(32)
+_WARNED_ADMIN_SECRET = False
 
 
 def _jwt_secret() -> str:
+    global _WARNED_ADMIN_SECRET
     env_secret = os.environ.get("ADMIN_JWT_SECRET", "").strip()
-    return env_secret if env_secret else _EPHEMERAL_JWT_SECRET
+    if env_secret:
+        return env_secret
+    if is_production_env() and not _WARNED_ADMIN_SECRET:
+        _WARNED_ADMIN_SECRET = True
+        logger.warning("ADMIN_JWT_SECRET is unset in production; using ephemeral process secret.")
+    return _EPHEMERAL_JWT_SECRET
 
 
-class LoginRateLimiter:
-    """In-memory per-IP sliding window + temporary lockout after repeated failures."""
-
-    def __init__(self, max_attempts: int = 5, window_sec: int = 60, lockout_sec: int = 120):
-        self.max_attempts = max_attempts
-        self.window_sec = window_sec
-        self.lockout_sec = lockout_sec
-        self._lock = threading.Lock()
-        self._attempts: dict[str, list[float]] = {}
-        self._locked_until: dict[str, float] = {}
-
-    def check_allowed(self, ip: str) -> None:
-        now = time.monotonic()
-        with self._lock:
-            locked = self._locked_until.get(ip, 0.0)
-            if locked > now:
-                retry_after = max(1, math.ceil(locked - now))
-                raise HTTPException(
-                    status_code=429,
-                    detail=f"Too many failed login attempts. Locked for {retry_after}s.",
-                    headers={"Retry-After": str(retry_after)},
-                )
-            cutoff = now - self.window_sec
-            recent = [t for t in self._attempts.get(ip, []) if t > cutoff]
-            self._attempts[ip] = recent
-            if len(recent) >= self.max_attempts:
-                self._locked_until[ip] = now + self.lockout_sec
-                raise HTTPException(
-                    status_code=429,
-                    detail=f"Rate limit exceeded ({self.max_attempts} attempts/min). Locked for {self.lockout_sec}s.",
-                    headers={"Retry-After": str(self.lockout_sec)},
-                )
-
-    def record_failure(self, ip: str) -> None:
-        now = time.monotonic()
-        with self._lock:
-            cutoff = now - self.window_sec
-            recent = [t for t in self._attempts.get(ip, []) if t > cutoff]
-            recent.append(now)
-            self._attempts[ip] = recent
-            if len(recent) >= self.max_attempts:
-                self._locked_until[ip] = now + self.lockout_sec
-
-    def clear(self, ip: str) -> None:
-        with self._lock:
-            self._attempts.pop(ip, None)
-            self._locked_until.pop(ip, None)
-
-
-login_rate_limiter = LoginRateLimiter()
-
-
-def _client_ip(request: Request) -> str:
-    xff = request.headers.get("x-forwarded-for", "").strip()
-    if xff:
-        return xff.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+LoginRateLimiter = SlidingRateLimiter
+login_rate_limiter = SlidingRateLimiter(max_attempts=5, window_sec=60, lockout_sec=120)
+_client_ip = get_client_ip
 
 
 def _create_admin_token(admin_row: dict) -> tuple[str, str]:
@@ -112,7 +72,18 @@ def _create_admin_token(admin_row: dict) -> tuple[str, str]:
     return token, exp.isoformat()
 
 
-def require_admin(authorization: Optional[str] = Header(default=None)) -> dict:
+def _check_admin_ip_allowlist(request: Request) -> None:
+    raw = os.environ.get("ADMIN_ALLOWED_IPS", "").strip()
+    if not raw:
+        return
+    allowed = {ip.strip() for ip in raw.split(",") if ip.strip()}
+    client_ip = get_client_ip(request)
+    if allowed and client_ip not in allowed:
+        raise HTTPException(status_code=403, detail="Admin access is restricted to approved IP addresses.")
+
+
+def require_admin(request: Request, authorization: Optional[str] = Header(default=None)) -> dict:
+    _check_admin_ip_allowlist(request)
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(status_code=401, detail="Admin authentication required")
     token = authorization[7:].strip()
@@ -151,18 +122,34 @@ def require_super_admin(admin: dict = Depends(require_admin)) -> dict:
 class AdminLoginRequest(BaseModel):
     email: str = Field(..., min_length=3, max_length=150)
     password: str = Field(..., min_length=1, max_length=200)
+    cf_turnstile_response: Optional[str] = Field(default=None, max_length=2048)
 
 
 class ReasonBody(BaseModel):
     reason: Optional[str] = Field(None, max_length=400)
 
+    @field_validator("reason")
+    @classmethod
+    def clean_reason(cls, v: Optional[str]) -> Optional[str]:
+        return sanitize_text(v, max_len=400)
+
 
 class RejectHostBody(BaseModel):
     reason: str = Field(..., min_length=3, max_length=400)
 
+    @field_validator("reason")
+    @classmethod
+    def clean_reason(cls, v: str) -> str:
+        return sanitize_text(v, max_len=400) or ""
+
 
 class RequestInfoBody(BaseModel):
     note: str = Field(..., min_length=3, max_length=400)
+
+    @field_validator("note")
+    @classmethod
+    def clean_note(cls, v: str) -> str:
+        return sanitize_text(v, max_len=400) or ""
 
 
 class AdminHostPatch(BaseModel):
@@ -241,6 +228,35 @@ class CreateAdminBody(BaseModel):
     role: Literal["super_admin", "moderator"] = "moderator"
 
 
+_SAFE_SORT_COLUMNS = {
+    c: c
+    for c in (
+        "created_at",
+        "rating",
+        "price_per_kwh",
+        "charger_kw",
+        "name",
+        "station_id",
+        "total_slots",
+        "b.created_at",
+        "b.start_time",
+        "b.status",
+        "b.station_name",
+        "s.created_at",
+        "s.amount",
+        "s.kwh_delivered",
+        "s.status",
+        "r.rating",
+        "r.created_at",
+        "rp.created_at",
+        "rp.status",
+        "u.created_at",
+        "u.name",
+        "COALESCE(u.last_login, u.last_seen_at, u.created_at)",
+    )
+}
+
+
 def _paginate_query(
     conn,
     base_sql: str,
@@ -253,9 +269,10 @@ def _paginate_query(
 ) -> dict[str, Any]:
     total = int(conn.execute(count_sql, params).fetchone()[0])
     offset = (page - 1) * page_size
+    safe_col = _SAFE_SORT_COLUMNS.get(sort_col, "created_at")
     direction = "ASC" if sort_dir.lower() == "asc" else "DESC"
     rows = conn.execute(
-        f"{base_sql} ORDER BY {sort_col} {direction} LIMIT ? OFFSET ?",
+        f"{base_sql} ORDER BY {safe_col} {direction} LIMIT ? OFFSET ?",
         [*params, page_size, offset],
     ).fetchall()
     return {
@@ -289,8 +306,9 @@ def _safe_host_dict(row: Any, include_sensitive: bool = False) -> dict:
 
 @admin_router.post("/login")
 def admin_login(req: AdminLoginRequest, request: Request):
-    ip = _client_ip(request)
+    ip = get_client_ip(request)
     login_rate_limiter.check_allowed(ip)
+    verify_turnstile_token(req.cf_turnstile_response, ip, expected_action="admin_login")
 
     email = req.email.strip().lower()
     with get_conn() as conn:
