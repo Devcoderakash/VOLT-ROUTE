@@ -11,6 +11,7 @@ import {
   fetchAdminSessions,
   forceCancelBooking,
   forceCompleteSession,
+  forceStopSession,
 } from "@/admin/adminApi";
 import {
   ConfirmActionDialog,
@@ -95,6 +96,19 @@ export default function BookingsAndSessionsPage() {
       load();
     } catch (err) {
       toast.error(err?.response?.data?.detail || "Failed to complete session");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleForceStop = async (session) => {
+    setBusy(true);
+    try {
+      const res = await forceStopSession(session.session_id, "Force-stopped & settled by admin");
+      toast.success(`Session settled (${res.stop_reason || "admin_force_stop"})`);
+      load();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Failed to force-stop session");
     } finally {
       setBusy(false);
     }
@@ -349,17 +363,30 @@ export default function BookingsAndSessionsPage() {
                     <td className="px-4 py-3"><StatusBadge status={s.status} /></td>
                     <td className="px-4 py-3 text-right">
                       {["READY", "CHARGING"].includes(s.status) && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-8 px-2.5 text-xs"
-                          onClick={() => {
-                            setKwhInput(String(s.kwh_delivered || 10));
-                            setCompleteModal(s);
-                          }}
-                        >
-                          Force Complete
-                        </Button>
+                        <div className="inline-flex gap-1.5">
+                          {s.status === "CHARGING" && (
+                            <Button
+                              size="sm"
+                              variant="destructive"
+                              className="h-8 px-2.5 text-xs"
+                              disabled={busy}
+                              onClick={() => handleForceStop(s)}
+                            >
+                              Force Stop &amp; Settle
+                            </Button>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-8 px-2.5 text-xs"
+                            onClick={() => {
+                              setKwhInput(String(s.kwh_delivered || 10));
+                              setCompleteModal(s);
+                            }}
+                          >
+                            Force Complete
+                          </Button>
+                        </div>
                       )}
                     </td>
                   </tr>

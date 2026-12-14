@@ -10,6 +10,8 @@ import { EVProvider } from "@/context/EVContext";
 import { AuthProvider } from "@/context/AuthContext";
 import Login from "@/pages/Login";
 import Profile from "@/pages/Profile";
+import Wallet from "@/pages/Wallet";
+import Session from "@/pages/Session";
 import CookieNotice from "@/components/CookieNotice";
 import { PrivacyPolicyPage, TermsPage, GrievancePage } from "@/pages/LegalPages";
 import { AdminAuthGuard } from "@/admin/AdminShared";
@@ -39,6 +41,10 @@ function AppShell() {
         <Route path="/host" element={<Host />} />
         <Route path="/login" element={<Login />} />
         <Route path="/profile" element={<Profile />} />
+        <Route path="/wallet" element={<Wallet />} />
+        <Route path="/session" element={<Session />} />
+        <Route path="/session/:sessionId" element={<Session />} />
+        <Route path="/activate" element={<Session />} />
         <Route path="/privacy" element={<PrivacyPolicyPage />} />
         <Route path="/terms" element={<TermsPage />} />
         <Route path="/grievance" element={<GrievancePage />} />

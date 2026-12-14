@@ -61,6 +61,7 @@ class VehicleCreateRequest(BaseModel):
     battery_kwh: float = Field(..., ge=1, le=250)
     connector_type: Literal["CCS2", "Type2", "Bharat AC-001", "15A socket", "CHAdeMO"] = "CCS2"
     plate_number: Optional[str] = Field(None, max_length=20)
+    max_charge_kw: Optional[float] = Field(None, ge=0.5, le=350.0)
     is_default: bool = False
 
     @field_validator("model")
@@ -80,6 +81,7 @@ class VehiclePatchRequest(BaseModel):
     battery_kwh: Optional[float] = Field(None, ge=1, le=250)
     connector_type: Optional[Literal["CCS2", "Type2", "Bharat AC-001", "15A socket", "CHAdeMO"]] = None
     plate_number: Optional[str] = Field(None, max_length=20)
+    max_charge_kw: Optional[float] = Field(None, ge=0.5, le=350.0)
     is_default: Optional[bool] = None
 
     @field_validator("model")
@@ -134,9 +136,15 @@ def get_profile(user: dict[str, Any] = Depends(get_current_user)):
         vehicles_cnt = conn.execute(
             "SELECT COUNT(*) FROM vehicles WHERE user_id = ?", (uid,)
         ).fetchone()[0]
+        hold_total = conn.execute(
+            "SELECT COALESCE(SUM(amount_paise), 0) FROM wallet_holds WHERE user_id = ? AND status = 'ACTIVE'",
+            (uid,),
+        ).fetchone()[0]
     out = serialize_user(row)
     out["host_stations_count"] = int(hosts_cnt)
     out["vehicles_count"] = int(vehicles_cnt)
+    out["active_hold_paise"] = int(hold_total or 0)
+    out["available_balance_paise"] = max(0, out["wallet_balance_paise"] - int(hold_total or 0))
     return out
 
 
@@ -228,8 +236,8 @@ def create_vehicle(body: VehicleCreateRequest, user: dict[str, Any] = Depends(ge
         conn.execute(
             """
             INSERT INTO vehicles (
-                id, user_id, model, range_km, battery_kwh, connector_type, plate_number, is_default, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                id, user_id, model, range_km, battery_kwh, connector_type, plate_number, max_charge_kw, is_default, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 vid,
@@ -239,6 +247,7 @@ def create_vehicle(body: VehicleCreateRequest, user: dict[str, Any] = Depends(ge
                 float(body.battery_kwh),
                 body.connector_type,
                 body.plate_number.strip().upper() if body.plate_number and body.plate_number.strip() else None,
+                float(body.max_charge_kw or 0.0),
                 make_default,
                 now,
             ),
@@ -270,14 +279,15 @@ def update_vehicle(vehicle_id: str, body: VehiclePatchRequest, user: dict[str, A
             else row["plate_number"]
         )
         new_default = 1 if body.is_default else (0 if body.is_default is False else int(row["is_default"]))
+        new_max_kw = float(body.max_charge_kw) if body.max_charge_kw is not None else float(row["max_charge_kw"] or 0.0)
 
         conn.execute(
             """
             UPDATE vehicles
-            SET model = ?, range_km = ?, battery_kwh = ?, connector_type = ?, plate_number = ?, is_default = ?
+            SET model = ?, range_km = ?, battery_kwh = ?, connector_type = ?, plate_number = ?, max_charge_kw = ?, is_default = ?
             WHERE id = ?
             """,
-            (new_model, new_range, new_kwh, new_conn, new_plate, new_default, vehicle_id),
+            (new_model, new_range, new_kwh, new_conn, new_plate, new_max_kw, new_default, vehicle_id),
         )
         updated = conn.execute("SELECT * FROM vehicles WHERE id = ?", (vehicle_id,)).fetchone()
     return _serialize_vehicle(updated)
@@ -374,12 +384,25 @@ def get_profile_stats(user: dict[str, Any] = Depends(get_current_user)):
             """,
             (uid,),
         ).fetchone()
+        u_eco = conn.execute(
+            "SELECT wallet_balance_paise, session_due_paise, green_credits FROM users WHERE id = ?",
+            (uid,),
+        ).fetchone()
+        hold_total = conn.execute(
+            "SELECT COALESCE(SUM(amount_paise), 0) FROM wallet_holds WHERE user_id = ? AND status = 'ACTIVE'",
+            (uid,),
+        ).fetchone()[0]
     total_kwh = round(float(agg["total_kwh"] or 0.0), 2)
+    bal_paise = int(u_eco["wallet_balance_paise"] or 0) if u_eco else 0
     return {
         "total_kwh_charged": total_kwh,
         "money_spent": round(float(agg["money_spent"] or 0.0), 2),
         "co2_saved_kg": round(total_kwh * 0.7, 2),
         "co2_estimate_label": "estimated",
+        "green_credits": int(u_eco["green_credits"] or 0) if u_eco else int(round(total_kwh * 10)),
+        "wallet_balance_paise": bal_paise,
+        "available_balance_paise": max(0, bal_paise - int(hold_total or 0)),
+        "session_due_paise": int(u_eco["session_due_paise"] or 0) if u_eco else 0,
         "rescue_bookings_used": int(b_agg["rescue_count"] or 0),
         "completed_sessions": int(agg["completed_sessions"] or 0),
         "total_bookings": int(b_agg["total_bookings"] or 0),
@@ -527,9 +550,13 @@ def delete_my_account(request: Request, response: Response, user: dict[str, Any]
             (uid,),
         )
 
-        # 4. Delete saved vehicles & uploaded private photos
+        # 4. Delete saved vehicles, release active holds & delete uploaded private photos
         conn.execute("DELETE FROM vehicles WHERE user_id = ?", (uid,))
         conn.execute("DELETE FROM host_photos WHERE owner_user_id = ?", (uid,))
+        conn.execute(
+            "UPDATE wallet_holds SET amount_paise = 0, status = 'RELEASED', released_at = ?, updated_at = ? WHERE user_id = ? AND status = 'ACTIVE'",
+            (now, now, uid),
+        )
 
         # 5. Anonymize user record itself
         conn.execute(
@@ -560,6 +587,7 @@ def export_my_data(user: dict[str, Any] = Depends(get_current_user)):
         ratings = [dict(r) for r in conn.execute("SELECT * FROM ratings WHERE user_id = ? ORDER BY created_at DESC", (uid,)).fetchall()]
         consents = [dict(r) for r in conn.execute("SELECT * FROM user_consents WHERE user_id = ? ORDER BY created_at DESC", (uid,)).fetchall()]
         grievances = [dict(r) for r in conn.execute("SELECT * FROM grievances WHERE user_id = ? ORDER BY created_at DESC", (uid,)).fetchall()]
+        wallet_txs = [dict(r) for r in conn.execute("SELECT * FROM wallet_transactions WHERE user_id = ? ORDER BY created_at DESC", (uid,)).fetchall()]
         hosts = []
         for h in conn.execute("SELECT * FROM hosts_stations WHERE owner_user_id = ?", (uid,)).fetchall():
             hd = dict(h)
@@ -576,6 +604,7 @@ def export_my_data(user: dict[str, Any] = Depends(get_current_user)):
         "vehicles": vehicles,
         "bookings": bookings,
         "sessions": sessions,
+        "wallet_transactions": wallet_txs,
         "ratings": ratings,
         "host_stations": hosts,
         "grievances": grievances,

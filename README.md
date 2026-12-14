@@ -52,6 +52,10 @@ VoltRoute is a full-stack EV charging navigation, slot allocation, and peer-to-p
   - Drivers request slots with a 2-minute host accept/decline countdown (with auto-expiry), see masked host phones until acceptance, charge, pay via `upi://pay` deep link, and leave 1–5 star ratings.
 - **Google Sign-In, Email Auth & User Profile**:
   - Server-verified Google OAuth ID tokens (`google-auth`, matched strictly by `google_sub`), email/password registration & login (`bcrypt` + JWT), saved EV garage, personal booking/payment history, estimated CO₂ saved (`kWh × 0.7 kg/kWh`), and Play Store/GDPR-compliant account anonymization (`DELETE /api/profile`).
+- **Live Wallet Billing & 6-Digit Activation Engine (Demo Mode)**:
+  - Integer-paise wallet (`/wallet`) under `WALLET_MODE=simulated` (`Simulated Wallet Mode — demo funds`), pre-auth holds (`min(available, 20000)` paise), and 6-digit `activation_code` session start (`/session`).
+  - Pluggable `MeterProvider` (`METER_MODE=simulated | manual | ocpp`, with `ocpp` returning `501` TODO until hardware telemetry is attached). Server computes `min(charger_kw, vehicle_max_kw) × elapsed_hours`, displays `"Estimated (demo metering)"`, runs idempotent background + lazy catch-up ticks (`billing_tick_seconds`), warns on low balance (`< 3 min`), allows mid-session top-ups, and auto-stops cleanly (`wallet_exhausted`) without negative balances.
+  - Idempotent settlement releases unused holds, updates shortfall (`session_due_paise`) if final adjustments exceed balance, credits host simulated earnings (`host_payout`), and awards `10` green credits/kWh + estimated CO₂ (`kWh × 0.7 kg/kWh`).
 - **AI Decision Rationale + Analytics**:
   - Uses Groq (`llama-3.3-70b-versatile`) with a clean heuristic fallback when `GROQ_API_KEY` is unset, plus fleet demand analytics parsed from `ev_charging_patterns.csv`.
 - **Responsive Across Mobile, Tablet & Desktop + Direct APK Downloads**:
@@ -110,6 +114,8 @@ VOLT-ROUTE/
 │   ├── admin.py                       # Role-based Admin Panel API & CSV export
 │   ├── auth.py                        # Google OAuth verification, email auth & JWT cookies
 │   ├── db.py                          # Postgres/SQLite pool, fast-path init, migrations & seeds
+│   ├── metering.py                    # Pluggable MeterProvider (simulated | manual | ocpp TODO)
+│   ├── billing.py                     # Wallet holds, live tick loop, auto-stop & settlement
 │   ├── profile.py                     # Profile, saved EVs, earnings & account deletion
 │   ├── requirements.txt               # Python dependencies
 │   ├── server.py                      # FastAPI core engine, scoring, OSM/Places & booking API
@@ -186,7 +192,7 @@ Opens at `http://localhost:3005`.
 | Service | Required Environment Variables |
 |---|---|
 | **Vercel (`frontend`)** | `REACT_APP_BACKEND_URL=https://volt-route.onrender.com`, `REACT_APP_GOOGLE_CLIENT_ID=<web-client-id>` |
-| **Render (`backend`)** | Start command: `uvicorn server:app --host 0.0.0.0 --port $PORT`, Root Directory: `backend`, `DATABASE_URL=<supabase-pooler-uri>`, `CORS_ORIGINS=https://volt-route.vercel.app,https://volt-route.onrender.com`, `GOOGLE_CLIENT_ID_WEB`, `GOOGLE_CLIENT_ID_ANDROID`, `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_JWT_SECRET` |
+| **Render (`backend`)** | Start command: `uvicorn server:app --host 0.0.0.0 --port $PORT`, Root Directory: `backend`, `DATABASE_URL=<supabase-pooler-uri>`, `CORS_ORIGINS=https://volt-route.vercel.app,https://volt-route.onrender.com`, `GOOGLE_CLIENT_ID_WEB`, `GOOGLE_CLIENT_ID_ANDROID`, `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_JWT_SECRET`, `METER_MODE=simulated`, `WALLET_MODE=simulated` |
 
 ---
 
@@ -215,6 +221,8 @@ Opens at `http://localhost:3005`.
 | `GET` / `PATCH` | `/api/host/{id}`, `/api/host/{id}/requests` | Host status (`available`/`busy`/`paused`), pricing, IST hours & live queue |
 | `POST` | `/api/bookings/{id}/{accept\|decline}` | Host acceptance (reveals phone, starts session) or decline |
 | `POST` | `/api/sessions/{id}/{start\|complete}` | Track energy delivered and compute `kwh × price_per_kwh` |
+| `GET` / `POST` | `/api/wallet`, `/api/wallet/topup`, `/api/wallet/transactions` | Simulated integer-paise wallet balance, holds, top-up & ledger |
+| `POST` / `GET` | `/api/sessions/activate`, `/api/sessions/active`, `/api/sessions/{id}/{live\|stop}` | 6-digit charger activation, live billing status & stop/settle |
 | `GET` | `/api/sessions/{id}/pay` | Generate `upi://pay?pa=...&pn=...&am=...&tn=VoltRoute` link |
 | `POST` | `/api/stations/{id}/{rate\|report}` | Submit 1–5 star ratings & safety/abuse reports |
 | `GET` | `/api/analytics` | Aggregate fleet utilization & hourly charging stats |

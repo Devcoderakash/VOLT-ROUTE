@@ -53,6 +53,12 @@ DEFAULT_APP_SETTINGS: dict[str, Any] = {
     "max_home_kw": 3.3,
     "request_expiry_minutes": 2.0,
     "emergency_battery_threshold": 15.0,
+    "meter_mode": os.environ.get("METER_MODE", "simulated").strip().lower() or "simulated",
+    "billing_tick_seconds": 10,
+    "min_start_balance_paise": 2000,
+    "preauth_hold_paise": 20000,
+    "low_balance_warning_minutes": 3.0,
+    "show_platform_fee_to_driver": False,
     "score_weights": {
         "distance": 1.5,
         "time": 0.4,
@@ -563,9 +569,10 @@ def get_conn():
 
     db_path = get_db_path()
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path), check_same_thread=False)
+    conn = sqlite3.connect(str(db_path), timeout=15.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 15000")
     try:
         yield conn
         conn.commit()
@@ -574,6 +581,15 @@ def get_conn():
         raise
     finally:
         conn.close()
+
+
+def acquire_user_write_lock(conn: Any, user_id: str) -> None:
+    """Serialize concurrent balance/tick mutations per user on SQLite (BEGIN IMMEDIATE) or Postgres (FOR UPDATE)."""
+    if getattr(conn, "is_postgres", False):
+        conn.execute("SELECT id FROM users WHERE id = ? FOR UPDATE", (user_id,))
+        return
+    if not getattr(conn, "in_transaction", False):
+        conn.execute("BEGIN IMMEDIATE")
 
 
 def _existing_columns(conn: Any, table: str) -> set[str]:
@@ -623,6 +639,9 @@ def _migrate_legacy_users_table(conn: sqlite3.Connection) -> None:
                 ("deleted_at", "TEXT"),
                 ("password_hash", "TEXT"),
                 ("age_confirmed_18_plus", "INTEGER NOT NULL DEFAULT 0"),
+                ("wallet_balance_paise", "INTEGER NOT NULL DEFAULT 0"),
+                ("session_due_paise", "INTEGER NOT NULL DEFAULT 0"),
+                ("green_credits", "INTEGER NOT NULL DEFAULT 0"),
             ],
         )
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub)")
@@ -684,8 +703,19 @@ def _run_migrations(conn: Any) -> None:
                 ("is_deleted", "INTEGER NOT NULL DEFAULT 0"),
                 ("deleted_at", "TEXT"),
                 ("age_confirmed_18_plus", "INTEGER NOT NULL DEFAULT 0"),
+                ("wallet_balance_paise", "INTEGER NOT NULL DEFAULT 0"),
+                ("session_due_paise", "INTEGER NOT NULL DEFAULT 0"),
+                ("green_credits", "INTEGER NOT NULL DEFAULT 0"),
             ],
         )
+
+    _add_missing_columns(
+        conn,
+        "vehicles",
+        [
+            ("max_charge_kw", "REAL NOT NULL DEFAULT 0.0"),
+        ],
+    )
 
     host_added = _add_missing_columns(
         conn,
@@ -718,6 +748,7 @@ def _run_migrations(conn: Any) -> None:
             ("is_rescue", "INTEGER NOT NULL DEFAULT 0"),
             ("is_emergency", "INTEGER NOT NULL DEFAULT 0"),
             ("cancelled_by", "TEXT"),
+            ("activation_code", "TEXT"),
         ],
     )
 
@@ -728,6 +759,25 @@ def _run_migrations(conn: Any) -> None:
             ("user_id", "TEXT"),
             ("platform_fee", "REAL DEFAULT 0.0"),
             ("net_host_amount", "REAL DEFAULT 0.0"),
+            ("price_per_kwh_paise", "INTEGER NOT NULL DEFAULT 0"),
+            ("charger_kw", "REAL NOT NULL DEFAULT 7.4"),
+            ("vehicle_max_kw", "REAL NOT NULL DEFAULT 0.0"),
+            ("meter_mode", "TEXT NOT NULL DEFAULT 'simulated'"),
+            ("billing_mode", "TEXT NOT NULL DEFAULT 'wallet'"),
+            ("kwh_metered", "REAL NOT NULL DEFAULT 0.0"),
+            ("target_kwh", "REAL NOT NULL DEFAULT 0.0"),
+            ("reserved_paise", "INTEGER NOT NULL DEFAULT 0"),
+            ("billed_paise", "INTEGER NOT NULL DEFAULT 0"),
+            ("stop_reason", "TEXT"),
+            ("warning", "TEXT"),
+            ("auto_stop_pending", "INTEGER NOT NULL DEFAULT 0"),
+            ("green_credits_awarded", "INTEGER NOT NULL DEFAULT 0"),
+            ("co2_saved_kg", "REAL NOT NULL DEFAULT 0.0"),
+            ("last_tick_at", "TEXT"),
+            ("last_tick_seq", "INTEGER NOT NULL DEFAULT 0"),
+            ("last_tick_id", "TEXT"),
+            ("window_end_at", "TEXT"),
+            ("settled_at", "TEXT"),
         ],
     )
 
@@ -788,6 +838,22 @@ def get_app_settings(conn: sqlite3.Connection) -> dict[str, Any]:
         "emergency_battery_threshold": float(
             parsed.get("emergency_battery_threshold", DEFAULT_APP_SETTINGS["emergency_battery_threshold"])
         ),
+        "meter_mode": str(
+            parsed.get("meter_mode")
+            or os.environ.get("METER_MODE", "simulated").strip().lower()
+            or "simulated"
+        ),
+        "billing_tick_seconds": int(parsed.get("billing_tick_seconds", DEFAULT_APP_SETTINGS["billing_tick_seconds"])),
+        "min_start_balance_paise": int(
+            parsed.get("min_start_balance_paise", DEFAULT_APP_SETTINGS["min_start_balance_paise"])
+        ),
+        "preauth_hold_paise": int(parsed.get("preauth_hold_paise", DEFAULT_APP_SETTINGS["preauth_hold_paise"])),
+        "low_balance_warning_minutes": float(
+            parsed.get("low_balance_warning_minutes", DEFAULT_APP_SETTINGS["low_balance_warning_minutes"])
+        ),
+        "show_platform_fee_to_driver": bool(
+            parsed.get("show_platform_fee_to_driver", DEFAULT_APP_SETTINGS["show_platform_fee_to_driver"])
+        ),
         "score_weights": {
             **DEFAULT_APP_SETTINGS["score_weights"],
             **(parsed.get("score_weights") if isinstance(parsed.get("score_weights"), dict) else {}),
@@ -799,7 +865,13 @@ def get_app_settings(conn: sqlite3.Connection) -> dict[str, Any]:
 def update_app_settings(conn: sqlite3.Connection, patch: dict[str, Any], updated_by: str) -> dict[str, Any]:
     now = datetime.now(timezone.utc).isoformat()
     current = get_app_settings(conn)
-    for k in ("platform_fee_percent", "max_home_kw", "request_expiry_minutes", "emergency_battery_threshold"):
+    for k in (
+        "platform_fee_percent",
+        "max_home_kw",
+        "request_expiry_minutes",
+        "emergency_battery_threshold",
+        "low_balance_warning_minutes",
+    ):
         if k in patch and patch[k] is not None:
             val = float(patch[k])
             conn.execute(
@@ -810,6 +882,35 @@ def update_app_settings(conn: sqlite3.Connection, patch: dict[str, Any], updated
                 """,
                 (k, json.dumps(val), now, updated_by),
             )
+    for k in ("billing_tick_seconds", "min_start_balance_paise", "preauth_hold_paise"):
+        if k in patch and patch[k] is not None:
+            val = int(patch[k])
+            conn.execute(
+                """
+                INSERT INTO settings (key, value_json, updated_at, updated_by)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by
+                """,
+                (k, json.dumps(val), now, updated_by),
+            )
+    if "meter_mode" in patch and patch["meter_mode"] in ("simulated", "manual", "ocpp"):
+        conn.execute(
+            """
+            INSERT INTO settings (key, value_json, updated_at, updated_by)
+            VALUES ('meter_mode', ?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by
+            """,
+            (json.dumps(patch["meter_mode"]), now, updated_by),
+        )
+    if "show_platform_fee_to_driver" in patch and patch["show_platform_fee_to_driver"] is not None:
+        conn.execute(
+            """
+            INSERT INTO settings (key, value_json, updated_at, updated_by)
+            VALUES ('show_platform_fee_to_driver', ?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by
+            """,
+            (json.dumps(bool(patch["show_platform_fee_to_driver"])), now, updated_by),
+        )
     if "score_weights" in patch and isinstance(patch["score_weights"], dict):
         merged_weights = {**current["score_weights"], **{k: float(v) for k, v in patch["score_weights"].items() if v is not None}}
         conn.execute(
@@ -894,7 +995,7 @@ def init_db(seed_demos: bool = True) -> None:
         if getattr(conn, "is_postgres", False):
             # Fast-path for serverless cold starts: verify schema, settings, admin, and MVP seed
             # in ONE SQL round-trip instead of re-running ~60 DDL/seed queries per cold lambda.
-            _PG_SCHEMA_MARKER = "pg_schema_v3_ready"
+            _PG_SCHEMA_MARKER = "pg_schema_v4_ready"
             fast = None
             try:
                 fast = conn._conn.execute(
@@ -945,6 +1046,9 @@ def init_db(seed_demos: bool = True) -> None:
                     ("is_deleted", "INTEGER NOT NULL DEFAULT 0"),
                     ("deleted_at", "TEXT"),
                     ("age_confirmed_18_plus", "INTEGER NOT NULL DEFAULT 0"),
+                    ("wallet_balance_paise", "INTEGER NOT NULL DEFAULT 0"),
+                    ("session_due_paise", "INTEGER NOT NULL DEFAULT 0"),
+                    ("green_credits", "INTEGER NOT NULL DEFAULT 0"),
                 ],
             )
         else:
@@ -1033,7 +1137,10 @@ def init_db(seed_demos: bool = True) -> None:
                 notification_prefs TEXT NOT NULL DEFAULT '{json.dumps(DEFAULT_NOTIFICATION_PREFS)}',
                 is_deleted INTEGER NOT NULL DEFAULT 0,
                 deleted_at TEXT,
-                age_confirmed_18_plus INTEGER NOT NULL DEFAULT 0
+                age_confirmed_18_plus INTEGER NOT NULL DEFAULT 0,
+                wallet_balance_paise INTEGER NOT NULL DEFAULT 0,
+                session_due_paise INTEGER NOT NULL DEFAULT 0,
+                green_credits INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS vehicles (
@@ -1044,6 +1151,7 @@ def init_db(seed_demos: bool = True) -> None:
                 battery_kwh REAL NOT NULL,
                 connector_type TEXT NOT NULL DEFAULT 'CCS2',
                 plate_number TEXT,
+                max_charge_kw REAL NOT NULL DEFAULT 0.0,
                 is_default INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES users(id)
@@ -1192,6 +1300,46 @@ def init_db(seed_demos: bool = True) -> None:
                 content_b64 TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS wallet_holds (
+                hold_id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL UNIQUE,
+                user_id TEXT NOT NULL,
+                initial_paise INTEGER NOT NULL DEFAULT 0,
+                amount_paise INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'ACTIVE',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                released_at TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS wallet_transactions (
+                tx_id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                tx_type TEXT NOT NULL,
+                direction TEXT NOT NULL DEFAULT 'debit',
+                amount_paise INTEGER NOT NULL DEFAULT 0,
+                balance_after_paise INTEGER NOT NULL DEFAULT 0,
+                session_id TEXT,
+                station_id TEXT,
+                station_name TEXT,
+                description TEXT NOT NULL,
+                metadata_json TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS session_ledger (
+                ledger_id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                minute_bucket INTEGER NOT NULL,
+                kwh_delta REAL NOT NULL DEFAULT 0.0,
+                amount_paise INTEGER NOT NULL DEFAULT 0,
+                tick_count INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE (session_id, minute_bucket)
+            );
             """
             )
 
@@ -1199,6 +1347,8 @@ def init_db(seed_demos: bool = True) -> None:
 
         now = datetime.now(timezone.utc).isoformat()
         for k, v in DEFAULT_APP_SETTINGS.items():
+            if k == "meter_mode":
+                continue
             conn.execute(
                 """
                 INSERT INTO settings (key, value_json, updated_at, updated_by)
@@ -1332,7 +1482,7 @@ def init_db(seed_demos: bool = True) -> None:
             conn.execute(
                 """
                 INSERT INTO settings (key, value_json, updated_at, updated_by)
-                VALUES ('pg_schema_v3_ready', '1', ?, 'system')
+                VALUES ('pg_schema_v4_ready', '1', ?, 'system')
                 ON CONFLICT(key) DO NOTHING
                 """,
                 (now,),

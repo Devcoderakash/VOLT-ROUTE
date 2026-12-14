@@ -1,6 +1,6 @@
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { Calendar, Car, Download, LogIn, LogOut, MapPin, Store, User, Zap } from "lucide-react";
+import { BatteryCharging, Calendar, Car, Download, LogIn, LogOut, MapPin, Store, User, Wallet as WalletIcon, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 
@@ -46,11 +46,23 @@ const Navbar = () => {
           <nav className="hidden items-center gap-1.5 rounded-full border border-stone-200 bg-stone-50/80 p-1 md:flex">
             <NavLink to="/" end data-testid="nav-home" className={({ isActive }) => `${linkBase} ${isActive ? active : inactive}`}>Home</NavLink>
             <NavLink to="/dashboard" data-testid="nav-dashboard" className={({ isActive }) => `${linkBase} ${isActive ? active : inactive}`}>Dashboard</NavLink>
-            <NavLink to="/bookings" data-testid="nav-bookings" className={({ isActive }) => `${linkBase} ${isActive ? active : inactive}`}>Booking Status</NavLink>
-            <NavLink to="/host" data-testid="nav-host" className={({ isActive }) => `${linkBase} ${isActive ? active : inactive}`}>Be a Mobile-Station</NavLink>
+            <NavLink to="/bookings" data-testid="nav-bookings" className={({ isActive }) => `${linkBase} ${isActive ? active : inactive}`}>Bookings</NavLink>
+            <NavLink to="/session" data-testid="nav-session" className={({ isActive }) => `${linkBase} ${isActive ? active : inactive}`}>Live Session</NavLink>
+            <NavLink to="/wallet" data-testid="nav-wallet" className={({ isActive }) => `${linkBase} ${isActive ? active : inactive}`}>Wallet</NavLink>
+            <NavLink to="/host" data-testid="nav-host" className={({ isActive }) => `${linkBase} ${isActive ? active : inactive}`}>Host</NavLink>
           </nav>
 
           <div className="flex items-center gap-2">
+            {user && (
+              <Link
+                to="/wallet"
+                data-testid="nav-wallet-pill"
+                className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100"
+              >
+                <WalletIcon size={12} />
+                <span>₹{((user.wallet_balance_paise || 0) / 100).toFixed(0)}</span>
+              </Link>
+            )}
             <a
               href="/downloads/voltroute-app.apk"
               download="VoltRoute-App.apk"
@@ -101,6 +113,18 @@ const Navbar = () => {
                       className="flex cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-stone-700 outline-none hover:bg-stone-100"
                     >
                       <Calendar size={14} className="text-blue-600" /> My Bookings
+                    </DropdownMenu.Item>
+                    <DropdownMenu.Item
+                      onSelect={() => navigate("/wallet")}
+                      className="flex cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-stone-700 outline-none hover:bg-stone-100"
+                    >
+                      <WalletIcon size={14} className="text-emerald-600" /> Charging Wallet
+                    </DropdownMenu.Item>
+                    <DropdownMenu.Item
+                      onSelect={() => navigate("/session")}
+                      className="flex cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-stone-700 outline-none hover:bg-stone-100"
+                    >
+                      <BatteryCharging size={14} className="text-blue-600" /> Live Session
                     </DropdownMenu.Item>
                     <DropdownMenu.Item
                       onSelect={() => navigate("/host")}

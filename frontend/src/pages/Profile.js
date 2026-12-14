@@ -289,15 +289,16 @@ export default function Profile() {
         {/* OVERVIEW */}
         <Tabs.Content value="overview" className="space-y-6">
           {stats && (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
               <StatCard icon={<BatteryCharging size={17} />} label="Total Charged" value={`${stats.total_kwh_charged} kWh`} sub={`${stats.completed_sessions} sessions`} />
               <StatCard icon={<IndianRupee size={17} />} label="Money Spent" value={`₹${stats.money_spent.toLocaleString("en-IN")}`} sub={`${stats.total_bookings} bookings`} />
               <StatCard
                 icon={<Leaf size={17} />}
-                label="CO₂ Saved (estimated)"
+                label="CO₂ Saved (est.)"
                 value={`${stats.co2_saved_kg} kg`}
-                sub="Estimated at 0.7 kg/kWh"
+                sub={`${stats.green_credits || 0} Green Credits`}
               />
+              <StatCard icon={<CreditCard size={17} />} label="Wallet Balance" value={`₹${((stats.available_balance_paise || 0) / 100).toFixed(2)}`} sub="Simulated wallet" />
               <StatCard icon={<LifeBuoy size={17} />} label="Rescue Bookings" value={stats.rescue_bookings_used} sub="Last-resort rescues" />
             </div>
           )}
@@ -422,6 +423,25 @@ export default function Profile() {
 
         {/* PAYMENTS & EARNINGS */}
         <Tabs.Content value="payments" className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4">
+            <div>
+              <p className="font-['Outfit'] text-base font-bold text-stone-900">
+                Charging Wallet: ₹{((stats?.available_balance_paise ?? user?.wallet_balance_paise ?? 0) / 100).toFixed(2)}
+              </p>
+              <p className="text-xs text-stone-600">
+                Green Credits: {stats?.green_credits || 0} · Manage top-ups &amp; per-session charge ledger.
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <Link to="/wallet">
+                <Button size="sm" className="rounded-xl bg-emerald-600 text-white hover:bg-emerald-700">Open Wallet</Button>
+              </Link>
+              <Link to="/session">
+                <Button size="sm" variant="outline" className="rounded-xl">Live Session</Button>
+              </Link>
+            </div>
+          </div>
+
           <div className="space-y-3">
             <h2 className="font-['Outfit'] text-lg font-bold text-stone-900">Charging Sessions &amp; Payments</h2>
             {sessions.length === 0 ? (

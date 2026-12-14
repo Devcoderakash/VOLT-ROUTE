@@ -19,6 +19,9 @@ class BookingModel {
   final double? amount;
   final double? pricePerKwh;
   final int? secondsRemaining;
+  final String? activationCode;
+  final String? paymentStatus;
+  final String? stopReason;
 
   const BookingModel({
     required this.bookingId,
@@ -41,6 +44,9 @@ class BookingModel {
     this.amount,
     this.pricePerKwh,
     this.secondsRemaining,
+    this.activationCode,
+    this.paymentStatus,
+    this.stopReason,
   });
 
   bool get isActive =>
@@ -67,5 +73,8 @@ class BookingModel {
         amount: (j['amount'] as num?)?.toDouble(),
         pricePerKwh: (j['price_per_kwh'] as num?)?.toDouble(),
         secondsRemaining: (j['seconds_remaining'] as num?)?.toInt(),
+        activationCode: j['activation_code'] as String?,
+        paymentStatus: j['payment_status'] as String?,
+        stopReason: j['stop_reason'] as String?,
       );
 }

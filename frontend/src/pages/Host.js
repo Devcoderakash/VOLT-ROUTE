@@ -675,9 +675,9 @@ const HostDashboard = ({ auth, onLogout }) => {
     }
   };
 
-  const onComplete = async (sessionId, defaultKwh) => {
-    const kwh = Number(kwhInputs[sessionId] ?? defaultKwh ?? 10);
-    if (!kwh || kwh <= 0) {
+  const onComplete = async (sessionId, defaultKwh, isSimWallet = false) => {
+    const kwh = isSimWallet ? null : Number(kwhInputs[sessionId] ?? defaultKwh ?? 10);
+    if (!isSimWallet && (!kwh || kwh <= 0)) {
       toast.error("Enter valid kWh delivered (> 0)");
       return;
     }
@@ -735,10 +735,74 @@ const HostDashboard = ({ auth, onLogout }) => {
 
       {/* Earnings Summary */}
       <div className="grid gap-4 sm:grid-cols-3">
-        <SummaryCard icon={<Wallet size={18} />} label="Total Earnings" value={`₹${dash.earnings.total_amount.toFixed(2)}`} />
+        <SummaryCard icon={<Wallet size={18} />} label="Total Earnings (Settled)" value={`₹${dash.earnings.total_amount.toFixed(2)}`} />
         <SummaryCard icon={<Zap size={18} />} label="Energy Delivered" value={`${dash.earnings.total_kwh} kWh`} />
         <SummaryCard icon={<CheckCircle2 size={18} />} label="Completed Sessions" value={dash.earnings.completed_sessions} />
       </div>
+
+      {/* Active Live Session Card (Driver First Name Only) */}
+      {dash.live_session && (
+        <div
+          data-testid="host-live-session-card"
+          className="rounded-2xl border border-emerald-300 bg-stone-950 p-5 text-white shadow-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" /> Live Session Active
+                </span>
+                {dash.live_session.is_estimated && (
+                  <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                    {dash.live_session.meter_label || "Estimated (demo metering)"}
+                  </span>
+                )}
+              </div>
+              <p className="mt-2 font-['Outfit'] text-lg font-bold">
+                Driver: {dash.live_session.driver_first_name}
+              </p>
+              <p className="text-xs text-stone-300">
+                Elapsed: {Math.floor((dash.live_session.elapsed_seconds || 0) / 60)}m {(dash.live_session.elapsed_seconds || 0) % 60}s ·{" "}
+                Energy est.: {Number(dash.live_session.kwh_metered || 0).toFixed(3)} kWh ·{" "}
+                Amount so far: <strong>₹{((dash.live_session.cost_so_far_paise || 0) / 100).toFixed(2)}</strong>
+              </p>
+              {dash.live_session.warning === "low_balance" && (
+                <p className="mt-1 text-xs font-semibold text-amber-300">
+                  Driver wallet balance running low — auto-stop may trigger soon.
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {dash.live_session.meter_mode === "manual" && (
+                <Input
+                  type="number"
+                  step="0.5"
+                  min="0.5"
+                  placeholder="Final kWh"
+                  value={kwhInputs[dash.live_session.session_id] ?? dash.live_session.kwh_metered ?? ""}
+                  onChange={(e) => setKwhInputs((k) => ({ ...k, [dash.live_session.session_id]: e.target.value }))}
+                  className="h-9 w-28 rounded-xl bg-white text-stone-900"
+                />
+              )}
+              <Button
+                size="sm"
+                variant="destructive"
+                data-testid="host-end-live-session"
+                onClick={() =>
+                  onComplete(
+                    dash.live_session.session_id,
+                    dash.live_session.kwh_metered || 1,
+                    dash.live_session.billing_mode === "wallet" && dash.live_session.meter_mode !== "manual"
+                  )
+                }
+                className="rounded-xl px-4 font-semibold"
+              >
+                End Session
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Incoming Requests */}

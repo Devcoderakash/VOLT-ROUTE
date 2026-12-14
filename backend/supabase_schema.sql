@@ -45,7 +45,10 @@ CREATE TABLE IF NOT EXISTS public.users (
     notification_prefs TEXT NOT NULL DEFAULT '{"booking_updates": true, "rescue_alerts": true, "promos": false}',
     is_deleted INTEGER NOT NULL DEFAULT 0,
     deleted_at TEXT,
-    age_confirmed_18_plus INTEGER NOT NULL DEFAULT 0
+    age_confirmed_18_plus INTEGER NOT NULL DEFAULT 0,
+    wallet_balance_paise INTEGER NOT NULL DEFAULT 0,
+    session_due_paise INTEGER NOT NULL DEFAULT 0,
+    green_credits INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS public.hosts_stations (
@@ -95,6 +98,7 @@ CREATE TABLE IF NOT EXISTS public.vehicles (
     battery_kwh DOUBLE PRECISION NOT NULL,
     connector_type TEXT NOT NULL DEFAULT 'CCS2',
     plate_number TEXT,
+    max_charge_kw DOUBLE PRECISION NOT NULL DEFAULT 0.0,
     is_default INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
@@ -120,7 +124,8 @@ CREATE TABLE IF NOT EXISTS public.bookings (
     expected_arrival TEXT NOT NULL,
     required_charge DOUBLE PRECISION NOT NULL DEFAULT 30.0,
     battery_level DOUBLE PRECISION NOT NULL DEFAULT 50.0,
-    responded_at TEXT
+    responded_at TEXT,
+    activation_code TEXT
 );
 
 CREATE TABLE IF NOT EXISTS public.sessions (
@@ -130,12 +135,31 @@ CREATE TABLE IF NOT EXISTS public.sessions (
     user_id TEXT REFERENCES public.users(id) ON DELETE SET NULL,
     driver_token TEXT NOT NULL,
     price_per_kwh DOUBLE PRECISION NOT NULL,
+    price_per_kwh_paise INTEGER NOT NULL DEFAULT 0,
+    charger_kw DOUBLE PRECISION NOT NULL DEFAULT 7.4,
+    vehicle_max_kw DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    meter_mode TEXT NOT NULL DEFAULT 'simulated',
+    billing_mode TEXT NOT NULL DEFAULT 'wallet',
     status TEXT NOT NULL DEFAULT 'READY',
     kwh_delivered DOUBLE PRECISION DEFAULT 0.0,
+    kwh_metered DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    target_kwh DOUBLE PRECISION NOT NULL DEFAULT 0.0,
     amount DOUBLE PRECISION DEFAULT 0.0,
+    reserved_paise INTEGER NOT NULL DEFAULT 0,
+    billed_paise INTEGER NOT NULL DEFAULT 0,
     platform_fee DOUBLE PRECISION DEFAULT 0.0,
     net_host_amount DOUBLE PRECISION DEFAULT 0.0,
     payment_status TEXT NOT NULL DEFAULT 'UNPAID',
+    stop_reason TEXT,
+    warning TEXT,
+    auto_stop_pending INTEGER NOT NULL DEFAULT 0,
+    green_credits_awarded INTEGER NOT NULL DEFAULT 0,
+    co2_saved_kg DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    last_tick_at TEXT,
+    last_tick_seq INTEGER NOT NULL DEFAULT 0,
+    last_tick_id TEXT,
+    window_end_at TEXT,
+    settled_at TEXT,
     started_at TEXT,
     completed_at TEXT,
     created_at TEXT NOT NULL
@@ -242,6 +266,46 @@ CREATE TABLE IF NOT EXISTS public.host_photos (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS public.wallet_holds (
+    hold_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL UNIQUE,
+    user_id TEXT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    initial_paise INTEGER NOT NULL DEFAULT 0,
+    amount_paise INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'ACTIVE',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    released_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS public.wallet_transactions (
+    tx_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    tx_type TEXT NOT NULL,
+    direction TEXT NOT NULL DEFAULT 'debit',
+    amount_paise INTEGER NOT NULL DEFAULT 0,
+    balance_after_paise INTEGER NOT NULL DEFAULT 0,
+    session_id TEXT,
+    station_id TEXT,
+    station_name TEXT,
+    description TEXT NOT NULL,
+    metadata_json TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS public.session_ledger (
+    ledger_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    minute_bucket INTEGER NOT NULL,
+    kwh_delta DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    amount_paise INTEGER NOT NULL DEFAULT 0,
+    tick_count INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (session_id, minute_bucket)
+);
+
 -- Foreign key & query performance indexes
 CREATE INDEX IF NOT EXISTS idx_hosts_owner_user_id ON public.hosts_stations (owner_user_id);
 CREATE INDEX IF NOT EXISTS idx_hosts_status_verif ON public.hosts_stations (verification_status, host_status);
@@ -252,6 +316,7 @@ CREATE INDEX IF NOT EXISTS idx_bookings_created_at ON public.bookings (created_a
 CREATE INDEX IF NOT EXISTS idx_sessions_booking_id ON public.sessions (booking_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON public.sessions (user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_station_id ON public.sessions (station_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_status ON public.sessions (status);
 CREATE INDEX IF NOT EXISTS idx_ratings_station_id ON public.ratings (station_id);
 CREATE INDEX IF NOT EXISTS idx_ratings_user_id ON public.ratings (user_id);
 CREATE INDEX IF NOT EXISTS idx_reports_station_status ON public.reports (station_id, status);
@@ -260,6 +325,10 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON public.audit_logs (creat
 CREATE INDEX IF NOT EXISTS idx_user_consents_user_id ON public.user_consents (user_id);
 CREATE INDEX IF NOT EXISTS idx_grievances_user_id ON public.grievances (user_id);
 CREATE INDEX IF NOT EXISTS idx_host_photos_owner ON public.host_photos (owner_user_id);
+CREATE INDEX IF NOT EXISTS idx_wallet_holds_user_status ON public.wallet_holds (user_id, status);
+CREATE INDEX IF NOT EXISTS idx_wallet_tx_user_created ON public.wallet_transactions (user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_wallet_tx_session_type ON public.wallet_transactions (session_id, tx_type);
+CREATE INDEX IF NOT EXISTS idx_session_ledger_session ON public.session_ledger (session_id, minute_bucket);
 
 -- Enable Row Level Security on all tables in exposed public schema.
 -- Backend connects server-side with privileged Postgres connection; direct anon/authenticated Data API access is locked down.
@@ -278,5 +347,8 @@ ALTER TABLE public.recommendation_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_consents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.grievances ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.host_photos ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.wallet_holds ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.wallet_transactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.session_ledger ENABLE ROW LEVEL SECURITY;
 
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;

@@ -150,6 +150,18 @@ export const getSessionPayLink = (sessionId) => api.get(`/sessions/${sessionId}/
 export const rateStation = (stationId, payload) => api.post(`/stations/${stationId}/rate`, payload).then((r) => r.data);
 export const reportStation = (stationId, payload) => api.post(`/stations/${stationId}/report`, payload).then((r) => r.data);
 
+// Wallet, Activation & Live Charging Billing
+export const fetchWallet = () => api.get("/wallet").then((r) => r.data);
+export const topupWallet = (amount_paise, note = null) =>
+  api.post("/wallet/topup", { amount_paise, note }).then((r) => r.data);
+export const fetchWalletTransactions = (limit = 50) =>
+  api.get("/wallet/transactions", { params: { limit } }).then((r) => r.data);
+export const activateSession = (booking_id, activation_code) =>
+  api.post("/sessions/activate", { booking_id, activation_code }).then((r) => r.data);
+export const fetchActiveSession = () => api.get("/sessions/active").then((r) => r.data);
+export const fetchLiveSession = (sessionId) => api.get(`/sessions/${sessionId}/live`).then((r) => r.data);
+export const stopSession = (sessionId) => api.post(`/sessions/${sessionId}/stop`).then((r) => r.data);
+
 // Protected Host Operations
 export const uploadHostPhoto = (file) => {
   const fd = new FormData();
@@ -173,4 +185,10 @@ export const declineBooking = (bookingId, token) =>
 export const startSession = (sessionId, token) =>
   api.post(`/sessions/${sessionId}/start`, {}, { headers: hostHeaders(token) }).then((r) => r.data);
 export const completeSession = (sessionId, kwh_delivered, token) =>
-  api.post(`/sessions/${sessionId}/complete`, { kwh_delivered }, { headers: hostHeaders(token) }).then((r) => r.data);
+  api
+    .post(
+      `/sessions/${sessionId}/complete`,
+      kwh_delivered ? { kwh_delivered: Number(kwh_delivered) } : {},
+      { headers: hostHeaders(token) }
+    )
+    .then((r) => r.data);

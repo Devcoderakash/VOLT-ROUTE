@@ -183,6 +183,21 @@ class _BookingSheetState extends State<BookingSheet> {
                       : 'Polling every 10 seconds · Auto-expires in $mins:$secs if unanswered.'),
               style: VoltTheme.body(size: 13.5, color: VoltColors.inkSecondary, height: 1.45),
             ),
+            if (accepted && b.activationCode != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: VoltColors.emeraldSoft,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: VoltColors.emeraldBorder),
+                ),
+                child: Text(
+                  '6-Digit Activation Code: ${b.activationCode}',
+                  style: VoltTheme.display(size: 15, color: VoltColors.emeraldDark),
+                ),
+              ),
+            ],
             if (accepted && b.hostPhone != null) ...[
               const SizedBox(height: 14),
               OutlinedButton.icon(

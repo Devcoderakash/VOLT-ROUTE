@@ -120,6 +120,8 @@ export const fetchAdminSessions = (params) => adminApi.get("/sessions", { params
 export const forceCancelBooking = (id, reason) => adminApi.post(`/bookings/${id}/force-cancel`, { reason }).then((r) => r.data);
 export const forceCompleteSession = (id, kwh_delivered) =>
   adminApi.post(`/sessions/${id}/force-complete`, { kwh_delivered }).then((r) => r.data);
+export const forceStopSession = (id, reason) =>
+  adminApi.post(`/sessions/${id}/force-stop`, { reason }).then((r) => r.data);
 
 export const fetchAdminRatings = (params) => adminApi.get("/ratings", { params }).then((r) => r.data);
 export const deleteAdminRating = (id) => adminApi.delete(`/ratings/${id}`).then((r) => r.data);
@@ -130,6 +132,8 @@ export const fetchAdminUsers = (params) => adminApi.get("/users", { params }).th
 export const fetchAdminUserBookings = (token) => adminApi.get(`/users/${token}/bookings`).then((r) => r.data);
 export const blockAdminUser = (token, reason) => adminApi.post(`/users/${token}/block`, { reason }).then((r) => r.data);
 export const unblockAdminUser = (token) => adminApi.post(`/users/${token}/unblock`).then((r) => r.data);
+export const adjustAdminUserWallet = (userId, delta_paise, reason) =>
+  adminApi.post(`/users/${userId}/wallet-adjust`, { delta_paise, reason }).then((r) => r.data);
 
 export const fetchAdminSettings = () => adminApi.get("/settings").then((r) => r.data);
 export const updateAdminSettings = (payload) => adminApi.patch("/settings", payload).then((r) => r.data);

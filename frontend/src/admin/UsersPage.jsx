@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Ban, CheckCircle2, Eye, Search, Users, X } from "lucide-react";
+import { Ban, CheckCircle2, Eye, Search, Users, Wallet as WalletIcon, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
+  adjustAdminUserWallet,
   blockAdminUser,
   fetchAdminUserBookings,
   fetchAdminUsers,
+  getAdminSession,
   unblockAdminUser,
 } from "@/admin/adminApi";
 import {
@@ -27,7 +31,11 @@ export default function UsersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [drawer, setDrawer] = useState(null);
+  const isSuper = getAdminSession()?.admin?.role === "super_admin";
   const [confirmDlg, setConfirmDlg] = useState(null);
+  const [walletDlg, setWalletDlg] = useState(null);
+  const [walletDeltaRupees, setWalletDeltaRupees] = useState("100");
+  const [walletReason, setWalletReason] = useState("");
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -75,6 +83,28 @@ export default function UsersPage() {
       load();
     } catch (err) {
       toast.error(err?.response?.data?.detail || "Failed to update user");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleWalletAdjust = async (e) => {
+    e.preventDefault();
+    if (!walletDlg) return;
+    const paise = Math.round(Number(walletDeltaRupees) * 100);
+    if (!paise || walletReason.trim().length < 3) {
+      toast.error("Enter non-zero amount (₹) and reason (>= 3 chars)");
+      return;
+    }
+    setBusy(true);
+    try {
+      await adjustAdminUserWallet(walletDlg.id || walletDlg.driver_token, paise, walletReason.trim());
+      toast.success(`Adjusted wallet for ${walletDlg.name}`);
+      setWalletDlg(null);
+      setWalletReason("");
+      load();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Wallet adjustment failed");
     } finally {
       setBusy(false);
     }
@@ -128,7 +158,7 @@ export default function UsersPage() {
                 <tr>
                   <th className="px-4 py-3">Driver</th>
                   <th className="px-4 py-3">Bookings</th>
-                  <th className="px-4 py-3">Total Spent</th>
+                  <th className="px-4 py-3">Wallet &amp; Credits</th>
                   <th className="px-4 py-3">Last Active</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3 text-right">Actions</th>
@@ -142,7 +172,13 @@ export default function UsersPage() {
                       <div className="text-xs text-stone-500">{u.phone || "—"} · {u.driver_token.slice(0, 10)}</div>
                     </td>
                     <td className="px-4 py-3 text-stone-700">{u.bookings_count}</td>
-                    <td className="px-4 py-3 text-stone-700">₹{Number(u.total_spent || 0).toFixed(0)}</td>
+                    <td className="px-4 py-3 text-xs text-stone-700">
+                      <div>Bal: <strong>₹{((u.wallet_balance_paise || 0) / 100).toFixed(2)}</strong></div>
+                      {u.session_due_paise > 0 && (
+                        <div className="text-red-600 font-semibold">Due: ₹{(u.session_due_paise / 100).toFixed(2)}</div>
+                      )}
+                      <div className="text-emerald-700">Credits: {u.green_credits || 0} · Spent ₹{Number(u.total_spent || 0).toFixed(0)}</div>
+                    </td>
                     <td className="px-4 py-3 text-xs text-stone-500">{formatAdminTime(u.last_seen_at)}</td>
                     <td className="px-4 py-3">
                       <StatusBadge status={u.blocked ? "blocked" : "active"} />
@@ -152,6 +188,20 @@ export default function UsersPage() {
                         <Button size="sm" variant="outline" className="h-8 px-2.5" onClick={() => openBookings(u.driver_token)}>
                           <Eye className="mr-1 h-3.5 w-3.5" /> Bookings
                         </Button>
+                        {isSuper && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-8 px-2.5"
+                            onClick={() => {
+                              setWalletDeltaRupees("100");
+                              setWalletReason("");
+                              setWalletDlg(u);
+                            }}
+                          >
+                            <WalletIcon className="mr-1 h-3.5 w-3.5 text-emerald-600" /> Adjust
+                          </Button>
+                        )}
                         {u.blocked ? (
                           <Button
                             size="sm"
@@ -232,6 +282,41 @@ export default function UsersPage() {
         loading={busy}
         onConfirm={handleConfirm}
       />
+
+      <Dialog open={Boolean(walletDlg)} onOpenChange={(o) => !o && setWalletDlg(null)}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="font-['Outfit']">Adjust Wallet: {walletDlg?.name}</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleWalletAdjust} className="space-y-4">
+            <div className="space-y-1">
+              <Label>Delta Amount in ₹ (use negative to deduct)</Label>
+              <Input
+                type="number"
+                step="1"
+                value={walletDeltaRupees}
+                onChange={(e) => setWalletDeltaRupees(e.target.value)}
+                required
+              />
+            </div>
+            <div className="space-y-1">
+              <Label>Audit Reason (required)</Label>
+              <Input
+                placeholder="e.g. Refund for charger fault"
+                value={walletReason}
+                onChange={(e) => setWalletReason(e.target.value)}
+                required
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setWalletDlg(null)}>Cancel</Button>
+              <Button type="submit" disabled={busy} className="bg-emerald-600 text-white hover:bg-emerald-700">
+                {busy ? "Saving..." : "Apply & Audit"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

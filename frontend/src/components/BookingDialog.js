@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
-import { CheckCircle2, Clock, Phone, RefreshCw, Share2, XCircle } from "lucide-react";
+import { CheckCircle2, Clock, KeyRound, Phone, RefreshCw, Share2, XCircle } from "lucide-react";
 import { bookSlot, fetchBookingById } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { toast } from "sonner";
@@ -203,6 +203,16 @@ const BookingDialog = ({ open, onOpenChange, station, battery, required }) => {
                 <Row label="Reservation Start" value={new Date(confirmation.start_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} />
                 <Row label="Estimated Departure" value={new Date(confirmation.end_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} />
                 <Row label="Booking Reference" value={confirmation.booking_id.slice(0, 8)} />
+                {confirmation.activation_code && (
+                  <div className="flex items-center justify-between border-t border-emerald-200/70 pt-2">
+                    <span className="flex items-center gap-1 text-xs font-bold uppercase tracking-[0.15em] text-green-800">
+                      <KeyRound size={12} /> 6-Digit Activation Code
+                    </span>
+                    <span data-testid="booking-activation-code" className="font-mono text-base font-extrabold tracking-[0.2em] text-green-950">
+                      {confirmation.activation_code}
+                    </span>
+                  </div>
+                )}
                 {confirmation.host_phone && (
                   <div className="flex items-center justify-between border-t border-emerald-200/70 pt-2">
                     <span className="flex items-center gap-1 text-xs font-bold uppercase tracking-[0.15em] text-green-800">
@@ -228,9 +238,9 @@ const BookingDialog = ({ open, onOpenChange, station, battery, required }) => {
               >
                 <Share2 size={14} className="mr-1.5" /> Share via WhatsApp
               </Button>
-              <Link to="/bookings">
+              <Link to={confirmation.activation_code ? `/session?bookingId=${confirmation.booking_id}&code=${confirmation.activation_code}` : "/bookings"}>
                 <Button onClick={() => handleOpenChange(false)} data-testid="booking-view-all" className="w-full rounded-xl bg-emerald-600 px-6 text-white hover:bg-emerald-700 font-semibold shadow-xs">
-                  View all bookings
+                  {confirmation.activation_code ? "Activate Charger Now" : "View all bookings"}
                 </Button>
               </Link>
             </DialogFooter>

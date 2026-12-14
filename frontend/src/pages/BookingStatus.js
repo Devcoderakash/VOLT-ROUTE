@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  Calendar, CheckCircle2, Clock, ExternalLink, IndianRupee,
-  Phone, RefreshCw, Star, Trash2, User, Zap,
+  BatteryCharging, Calendar, CheckCircle2, Clock, ExternalLink, IndianRupee,
+  KeyRound, Phone, RefreshCw, Star, Trash2, User, Zap,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -182,6 +182,26 @@ const BookingStatus = () => {
                   {b.status === "PENDING" && typeof b.seconds_remaining === "number" ? ` (${b.seconds_remaining}s)` : ""}
                 </span>
 
+                {["CONFIRMED", "ACCEPTED"].includes(b.status) && b.activation_code && (
+                  <Link
+                    to={`/session?bookingId=${b.booking_id}&code=${b.activation_code}`}
+                    data-testid={`activate-link-${b.booking_id}`}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                  >
+                    <KeyRound size={12} /> Activate ({b.activation_code})
+                  </Link>
+                )}
+
+                {b.status === "CHARGING" && (
+                  <Link
+                    to={`/session/${b.session_id || b.booking_id}`}
+                    data-testid={`live-link-${b.booking_id}`}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+                  >
+                    <BatteryCharging size={13} /> Live Session
+                  </Link>
+                )}
+
                 {["CONFIRMED", "PENDING", "ACCEPTED"].includes(b.status) && (
                   <Button variant="ghost" size="sm" data-testid={`cancel-${b.booking_id}`} onClick={() => onCancel(b.booking_id)}
                     className="rounded-full text-red-600 hover:bg-red-50 hover:text-red-700 text-xs font-medium">
@@ -191,10 +211,16 @@ const BookingStatus = () => {
 
                 {b.status === "COMPLETED" && b.station_type === "host" && (
                   <>
-                    <Button size="sm" data-testid={`pay-${b.booking_id}`} onClick={() => onPayUpi(b)}
-                      className="rounded-full bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700">
-                      <IndianRupee size={13} className="mr-1" /> Pay via UPI (₹{Number(b.amount || 0).toFixed(2)})
-                    </Button>
+                    {b.payment_status === "PAID_WALLET" ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
+                        Paid via Wallet (₹{Number(b.amount || 0).toFixed(2)})
+                      </span>
+                    ) : (
+                      <Button size="sm" data-testid={`pay-${b.booking_id}`} onClick={() => onPayUpi(b)}
+                        className="rounded-full bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700">
+                        <IndianRupee size={13} className="mr-1" /> Pay via UPI (₹{Number(b.amount || 0).toFixed(2)})
+                      </Button>
+                    )}
                     <Button size="sm" variant="outline" data-testid={`rate-${b.booking_id}`} onClick={() => setRateTarget(b)}
                       className="rounded-full border-amber-300 text-xs font-semibold text-amber-800 hover:bg-amber-50">
                       <Star size={13} className="mr-1 fill-amber-400 text-amber-500" /> Rate Host

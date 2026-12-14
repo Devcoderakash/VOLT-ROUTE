@@ -79,6 +79,12 @@ export default function SettingsPage() {
         max_home_kw: Number(form.max_home_kw),
         request_expiry_minutes: Number(form.request_expiry_minutes),
         emergency_battery_threshold: Number(form.emergency_battery_threshold),
+        meter_mode: form.meter_mode || "simulated",
+        billing_tick_seconds: Number(form.billing_tick_seconds || 10),
+        min_start_balance_paise: Number(form.min_start_balance_paise || 2000),
+        preauth_hold_paise: Number(form.preauth_hold_paise || 20000),
+        low_balance_warning_minutes: Number(form.low_balance_warning_minutes || 3),
+        show_platform_fee_to_driver: Boolean(form.show_platform_fee_to_driver),
         score_weights: {
           distance: Number(form.score_weights.distance),
           time: Number(form.score_weights.time),
@@ -167,6 +173,72 @@ export default function SettingsPage() {
                 onChange={(e) => setForm({ ...form, emergency_battery_threshold: e.target.value })}
               />
               <p className="text-xs text-stone-500">Battery % below which Emergency Rescue routing triggers (default 15%).</p>
+            </div>
+            <div className="border-t border-stone-100 pt-3 space-y-3">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-stone-500">Live Billing &amp; Metering</h3>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label>Meter Mode</Label>
+                  <select
+                    className="h-9 w-full rounded-md border border-stone-200 bg-white px-3 text-sm"
+                    value={form.meter_mode || "simulated"}
+                    onChange={(e) => setForm({ ...form, meter_mode: e.target.value })}
+                  >
+                    <option value="simulated">Simulated (Demo Metering)</option>
+                    <option value="manual">Manual (Host enters final kWh)</option>
+                    <option value="ocpp">OCPP (Not connected yet)</option>
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <Label>Billing Tick Interval (sec)</Label>
+                  <Input
+                    type="number"
+                    min="2"
+                    max="120"
+                    value={form.billing_tick_seconds ?? 10}
+                    onChange={(e) => setForm({ ...form, billing_tick_seconds: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label>Min Start Balance (paise)</Label>
+                  <Input
+                    type="number"
+                    min="100"
+                    step="100"
+                    value={form.min_start_balance_paise ?? 2000}
+                    onChange={(e) => setForm({ ...form, min_start_balance_paise: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label>Pre-Auth Hold Cap (paise)</Label>
+                  <Input
+                    type="number"
+                    min="500"
+                    step="500"
+                    value={form.preauth_hold_paise ?? 20000}
+                    onChange={(e) => setForm({ ...form, preauth_hold_paise: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label>Low-Balance Warning (min)</Label>
+                  <Input
+                    type="number"
+                    step="0.5"
+                    min="0.5"
+                    max="30"
+                    value={form.low_balance_warning_minutes ?? 3}
+                    onChange={(e) => setForm({ ...form, low_balance_warning_minutes: e.target.value })}
+                  />
+                </div>
+                <label className="flex items-center gap-2 pt-6 text-xs font-medium text-stone-700">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(form.show_platform_fee_to_driver)}
+                    onChange={(e) => setForm({ ...form, show_platform_fee_to_driver: e.target.checked })}
+                  />
+                  Show Platform Fee on Driver Summary
+                </label>
+              </div>
             </div>
           </div>
 

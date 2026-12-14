@@ -1,4 +1,5 @@
 """Smart EV Charging Decision Engine — FastAPI backend with P2P Host Charging."""
+import asyncio
 import base64
 import csv
 import logging
@@ -6,6 +7,7 @@ import math
 import os
 import random
 import re
+import secrets
 import time
 import uuid
 from collections import Counter, defaultdict
@@ -25,6 +27,17 @@ from starlette.middleware.cors import CORSMiddleware
 
 from admin import admin_router
 from auth import USER_COOKIE_NAME, auth_router, get_current_user
+from billing import (
+    activate_session_from_booking,
+    build_live_session_payload,
+    get_wallet_summary,
+    process_session_tick,
+    settle_session,
+    start_session_from_host,
+    tick_all_active_sessions,
+    topup_wallet,
+    utc_now,
+)
 from db import (
     DEFAULT_APP_SETTINGS,
     generate_token,
@@ -33,6 +46,7 @@ from db import (
     init_db,
     require_host_approval_enabled,
 )
+from metering import resolve_meter_mode
 from profile import privacy_router, profile_router
 from security import (
     MAX_PHOTO_UPLOAD_BYTES,
@@ -69,6 +83,10 @@ booking_rate_limiter = SlidingRateLimiter(max_attempts=20, window_sec=60, lockou
 feedback_rate_limiter = SlidingRateLimiter(max_attempts=15, window_sec=60, lockout_sec=120)
 explain_rate_limiter = SlidingRateLimiter(max_attempts=25, window_sec=60, lockout_sec=60)
 upload_rate_limiter = SlidingRateLimiter(max_attempts=12, window_sec=300, lockout_sec=300)
+wallet_rate_limiter = SlidingRateLimiter(max_attempts=30, window_sec=60, lockout_sec=60)
+activate_rate_limiter = SlidingRateLimiter(max_attempts=20, window_sec=60, lockout_sec=120)
+live_rate_limiter = SlidingRateLimiter(max_attempts=120, window_sec=60, lockout_sec=30)
+_BILLING_BG_TASK: Optional[asyncio.Task] = None
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("ev-backend")
@@ -155,9 +173,40 @@ def _seed_stations() -> List[dict]:
 STATIONS: List[dict] = _seed_stations()
 
 
+async def _billing_background_loop():
+    """Periodic live-billing tick runner; lazy catch-up fills any server-restart gaps."""
+    while True:
+        sleep_sec = 10
+        try:
+            with get_conn() as conn:
+                settings = get_app_settings(conn)
+                sleep_sec = max(2, int(settings.get("billing_tick_seconds", 10)))
+                tick_all_active_sessions(conn, now=utc_now())
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Billing loop warning: %s", type(exc).__name__)
+        await asyncio.sleep(sleep_sec)
+
+
 @app.on_event("startup")
-def _on_startup():
+async def _on_startup():
+    global _BILLING_BG_TASK
     init_db(seed_demos=True)
+    if not os.environ.get("PYTEST_CURRENT_TEST") and (_BILLING_BG_TASK is None or _BILLING_BG_TASK.done()):
+        _BILLING_BG_TASK = asyncio.create_task(_billing_background_loop())
+
+
+@app.on_event("shutdown")
+async def _on_shutdown():
+    global _BILLING_BG_TASK
+    if _BILLING_BG_TASK and not _BILLING_BG_TASK.done():
+        _BILLING_BG_TASK.cancel()
+        try:
+            await _BILLING_BG_TASK
+        except asyncio.CancelledError:
+            pass
+        _BILLING_BG_TASK = None
 
 
 # Ensure DB exists even when imported in tests without ASGI lifespan
@@ -366,6 +415,9 @@ class BookingOut(BaseModel):
     amount: Optional[float] = None
     price_per_kwh: Optional[float] = None
     seconds_remaining: Optional[int] = None
+    activation_code: Optional[str] = None
+    payment_status: Optional[str] = None
+    stop_reason: Optional[str] = None
 
 
 class StationReportRequest(BaseModel):
@@ -382,7 +434,30 @@ class StationReportRequest(BaseModel):
 
 
 class SessionCompleteRequest(BaseModel):
-    kwh_delivered: float = Field(..., gt=0, le=200)
+    kwh_delivered: Optional[float] = Field(default=None, gt=0, le=200)
+
+
+class WalletTopupRequest(BaseModel):
+    amount_paise: int = Field(..., ge=100, le=2_000_000)
+    note: Optional[str] = Field(default=None, max_length=160)
+
+    @field_validator("note")
+    @classmethod
+    def clean_note(cls, v: Optional[str]) -> Optional[str]:
+        return sanitize_text(v, max_len=160)
+
+
+class ActivateSessionRequest(BaseModel):
+    booking_id: str = Field(..., min_length=2, max_length=80)
+    activation_code: str = Field(..., min_length=6, max_length=6)
+
+    @field_validator("activation_code")
+    @classmethod
+    def validate_6digit_code(cls, v: str) -> str:
+        val = str(v or "").strip()
+        if not re.fullmatch(r"\d{6}", val):
+            raise ValueError("Activation code must be a 6-digit number")
+        return val
 
 
 class RatingRequest(BaseModel):
@@ -1647,6 +1722,38 @@ async def get_host_dashboard(
     with get_conn() as conn:
         host = _verify_host_owner(conn, station_id, user, x_host_token)
         _expire_stale_requests(conn)
+        live_row = conn.execute(
+            "SELECT session_id, billing_mode FROM sessions WHERE station_id = ? AND status = 'CHARGING' ORDER BY started_at DESC LIMIT 1",
+            (station_id,),
+        ).fetchone()
+        live_session = None
+        if live_row:
+            if live_row["billing_mode"] == "wallet":
+                live_payload = process_session_tick(conn, live_row["session_id"])
+            else:
+                live_payload = build_live_session_payload(conn, live_row["session_id"])
+            if live_payload.get("status") == "CHARGING":
+                drv = conn.execute(
+                    "SELECT name FROM bookings WHERE booking_id = ?", (live_payload["booking_id"],)
+                ).fetchone()
+                first_name = (str(drv["name"] or "Driver").strip().split()[0]) if drv else "Driver"
+                live_session = {
+                    "session_id": live_payload["session_id"],
+                    "booking_id": live_payload["booking_id"],
+                    "driver_first_name": first_name,
+                    "elapsed_seconds": live_payload["elapsed_seconds"],
+                    "kwh_metered": live_payload["kwh_metered"],
+                    "meter_label": live_payload["meter_label"],
+                    "is_estimated": live_payload["is_estimated"],
+                    "meter_mode": live_payload["meter_source"],
+                    "billing_mode": live_payload["billing_mode"],
+                    "price_per_kwh": live_payload["price_per_kwh"],
+                    "cost_so_far_paise": live_payload["cost_so_far_paise"],
+                    "warning": live_payload["warning"],
+                    "auto_stop_pending": live_payload["auto_stop_pending"],
+                    "started_at": live_payload["started_at"],
+                }
+
         sessions = conn.execute(
             """
             SELECT s.*, b.name AS driver_name, b.expected_arrival, b.created_at AS booked_at
@@ -1666,6 +1773,7 @@ async def get_host_dashboard(
         host_out["verified"] = bool(host_out["verified"])
         return {
             "station": host_out,
+            "live_session": live_session,
             "earnings": {
                 "total_amount": round(total_earnings, 2),
                 "total_kwh": round(total_kwh, 2),
@@ -1731,6 +1839,7 @@ async def list_host_requests(
         out = []
         for r in rows:
             item = dict(r)
+            item.pop("activation_code", None)
             if item["status"] not in ("ACCEPTED", "CHARGING", "COMPLETED"):
                 item["phone"] = mask_phone(item.get("phone"))
             if item["status"] == "PENDING":
@@ -1771,6 +1880,9 @@ def _booking_row_to_out(row: dict, reveal_host_phone: bool = False) -> dict:
         "amount": row.get("amount"),
         "price_per_kwh": row.get("price_per_kwh"),
         "seconds_remaining": row.get("seconds_remaining"),
+        "activation_code": row.get("activation_code"),
+        "payment_status": row.get("payment_status"),
+        "stop_reason": row.get("stop_reason"),
     }
 
 
@@ -1815,6 +1927,7 @@ async def book_slot(req: BookingRequest, request: Request, user: dict = Depends(
     booking_id = str(uuid.uuid4())
     now_iso = datetime.now(timezone.utc).isoformat()
     initial_status = "PENDING" if station["station_type"] == "host" else "CONFIRMED"
+    activation_code = f"{secrets.randbelow(900000) + 100000:06d}" if initial_status == "CONFIRMED" else None
 
     with get_conn() as conn:
         settings = get_app_settings(conn)
@@ -1838,15 +1951,15 @@ async def book_slot(req: BookingRequest, request: Request, user: dict = Depends(
                 booking_id, station_id, station_name, station_type, user_id, driver_token,
                 name, phone, slot_number, start_time, end_time, status, booking_type,
                 is_rescue, is_emergency, created_at,
-                expected_arrival, required_charge, battery_level
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                expected_arrival, required_charge, battery_level, activation_code
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 booking_id, station["station_id"], station["name"], station["station_type"],
                 user_id, user_id, driver_name, driver_phone, slot_number,
                 start_iso, end_iso, initial_status, req.booking_type,
                 is_rescue, is_emergency, now_iso, req.expected_arrival,
-                req.required_charge, req.battery_level,
+                req.required_charge, req.battery_level, activation_code,
             ),
         )
 
@@ -1868,6 +1981,7 @@ async def book_slot(req: BookingRequest, request: Request, user: dict = Depends(
         "driver_token": user_id,
         "host_phone": None,
         "seconds_remaining": expiry_sec if initial_status == "PENDING" else None,
+        "activation_code": activation_code,
     }
 
 
@@ -1880,7 +1994,8 @@ async def list_bookings(user: dict = Depends(get_current_user)):
         rows = conn.execute(
             """
             SELECT b.*, h.host_phone AS raw_host_phone, h.price_per_kwh AS host_price,
-                   s.session_id, s.status AS session_status, s.kwh_delivered, s.amount
+                   s.session_id, s.status AS session_status, s.kwh_delivered, s.amount,
+                   s.payment_status, s.stop_reason
             FROM bookings b
             LEFT JOIN hosts_stations h ON h.station_id = b.station_id
             LEFT JOIN sessions s ON s.booking_id = b.booking_id
@@ -1918,7 +2033,8 @@ async def get_booking(
             """
             SELECT b.*, h.host_phone AS raw_host_phone, h.host_token AS raw_host_token,
                    h.owner_user_id AS host_owner_user_id, h.price_per_kwh AS host_price,
-                   s.session_id, s.status AS session_status, s.kwh_delivered, s.amount
+                   s.session_id, s.status AS session_status, s.kwh_delivered, s.amount,
+                   s.payment_status, s.stop_reason
             FROM bookings b
             LEFT JOIN hosts_stations h ON h.station_id = b.station_id
             LEFT JOIN sessions s ON s.booking_id = b.booking_id
@@ -1937,6 +2053,8 @@ async def get_booking(
             raise HTTPException(status_code=403, detail="Not authorized to view this booking")
 
         item = dict(row)
+        if not is_driver:
+            item["activation_code"] = None
         reveal = item["station_type"] == "host" and item["status"] in ("ACCEPTED", "CHARGING", "COMPLETED")
         item["host_phone"] = item["raw_host_phone"] if reveal else None
         item["price_per_kwh"] = item["host_price"]
@@ -1989,9 +2107,10 @@ async def accept_booking(
 
         now_iso = datetime.now(timezone.utc).isoformat()
         session_id = f"SES-{uuid.uuid4().hex[:8].upper()}"
+        activation_code = f"{secrets.randbelow(900000) + 100000:06d}"
         conn.execute(
-            "UPDATE bookings SET status = 'ACCEPTED', responded_at = ? WHERE booking_id = ?",
-            (now_iso, booking_id),
+            "UPDATE bookings SET status = 'ACCEPTED', responded_at = ?, activation_code = ? WHERE booking_id = ?",
+            (now_iso, activation_code, booking_id),
         )
         conn.execute(
             """
@@ -2009,7 +2128,12 @@ async def accept_booking(
                 now_iso,
             ),
         )
-    return {"ok": True, "booking_id": booking_id, "status": "ACCEPTED", "session_id": session_id}
+    return {
+        "ok": True,
+        "booking_id": booking_id,
+        "status": "ACCEPTED",
+        "session_id": session_id,
+    }
 
 
 @api_router.post("/bookings/{booking_id}/decline")
@@ -2037,6 +2161,132 @@ async def decline_booking(
     return {"ok": True, "booking_id": booking_id, "status": "DECLINED"}
 
 
+@api_router.get("/wallet")
+async def get_wallet(user: dict = Depends(get_current_user)):
+    with get_conn() as conn:
+        return get_wallet_summary(conn, user["id"])
+
+
+@api_router.post("/wallet/topup")
+async def wallet_topup(req: WalletTopupRequest, request: Request, user: dict = Depends(get_current_user)):
+    ip = get_client_ip(request)
+    wallet_rate_limiter.consume(f"topup:{ip}:{user['id']}", "Too many top-up requests. Please wait.")
+    with get_conn() as conn:
+        return topup_wallet(conn, user["id"], req.amount_paise, note=req.note)
+
+
+@api_router.get("/wallet/transactions")
+async def list_wallet_transactions(limit: int = 50, user: dict = Depends(get_current_user)):
+    safe_limit = max(1, min(int(limit), 100))
+    with get_conn() as conn:
+        summary = get_wallet_summary(conn, user["id"], tx_limit=safe_limit)
+    return {"transactions": summary["transactions"], "wallet_mode": summary["wallet_mode"]}
+
+
+@api_router.post("/sessions/activate")
+async def activate_session(
+    req: ActivateSessionRequest,
+    request: Request,
+    user: dict = Depends(get_current_user),
+):
+    ip = get_client_ip(request)
+    activate_rate_limiter.consume(f"activate:{ip}:{user['id']}", "Too many activation attempts. Please wait.")
+    with get_conn() as conn:
+        payload = activate_session_from_booking(
+            conn,
+            uid=user["id"],
+            booking_id=req.booking_id,
+            activation_code=req.activation_code,
+        )
+    return {"ok": True, **payload}
+
+
+@api_router.get("/sessions/active")
+async def get_active_session(request: Request, user: dict = Depends(get_current_user)):
+    ip = get_client_ip(request)
+    live_rate_limiter.consume(f"active:{ip}:{user['id']}", "Too many active-session polls.")
+    uid = user["id"]
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT session_id, billing_mode FROM sessions WHERE user_id = ? AND status = 'CHARGING' ORDER BY started_at DESC LIMIT 1",
+            (uid,),
+        ).fetchone()
+        if not row:
+            return {"active": False, "session": None}
+        if row["billing_mode"] == "wallet":
+            payload = process_session_tick(conn, row["session_id"])
+        else:
+            payload = build_live_session_payload(conn, row["session_id"])
+        return {"active": payload["status"] == "CHARGING", "session": payload}
+
+
+@api_router.get("/sessions/{session_or_booking_id}/live")
+async def get_live_session(
+    session_or_booking_id: str,
+    request: Request,
+    x_host_token: Optional[str] = Header(default=None),
+    user: dict = Depends(get_current_user),
+):
+    ip = get_client_ip(request)
+    live_rate_limiter.consume(f"live:{ip}:{user['id']}", "Too many live session status requests.")
+    uid = user["id"]
+    with get_conn() as conn:
+        sess = conn.execute(
+            """
+            SELECT s.*, h.owner_user_id AS host_owner_user_id, h.host_token AS raw_host_token
+            FROM sessions s
+            LEFT JOIN hosts_stations h ON h.station_id = s.station_id
+            WHERE s.session_id = ? OR s.booking_id = ?
+            """,
+            (session_or_booking_id, session_or_booking_id),
+        ).fetchone()
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        is_driver = sess["user_id"] == uid or sess["driver_token"] == uid
+        is_host = (sess["host_owner_user_id"] and sess["host_owner_user_id"] == uid) or (
+            sess["host_owner_user_id"] is None and x_host_token and sess["raw_host_token"] == x_host_token
+        )
+        if not (is_driver or is_host):
+            raise HTTPException(status_code=403, detail="Not authorized to view this session")
+        if sess["status"] == "CHARGING" and sess["billing_mode"] == "wallet":
+            return process_session_tick(conn, sess["session_id"])
+        return build_live_session_payload(conn, sess["session_id"])
+
+
+@api_router.post("/sessions/{session_or_booking_id}/stop")
+async def stop_session(
+    session_or_booking_id: str,
+    x_host_token: Optional[str] = Header(default=None),
+    user: dict = Depends(get_current_user),
+):
+    uid = user["id"]
+    with get_conn() as conn:
+        sess = conn.execute(
+            """
+            SELECT s.*, h.owner_user_id AS host_owner_user_id, h.host_token AS raw_host_token
+            FROM sessions s
+            LEFT JOIN hosts_stations h ON h.station_id = s.station_id
+            WHERE s.session_id = ? OR s.booking_id = ?
+            """,
+            (session_or_booking_id, session_or_booking_id),
+        ).fetchone()
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        is_driver = sess["user_id"] == uid or sess["driver_token"] == uid
+        is_host = (sess["host_owner_user_id"] and sess["host_owner_user_id"] == uid) or (
+            sess["host_owner_user_id"] is None and x_host_token and sess["raw_host_token"] == x_host_token
+        )
+        if not (is_driver or is_host):
+            raise HTTPException(status_code=403, detail="Not authorized to stop this session")
+        if sess["status"] not in ("CHARGING", "READY", "COMPLETED"):
+            raise HTTPException(status_code=409, detail=f"Session cannot stop from status {sess['status']}")
+        if sess["status"] == "CHARGING" and sess["billing_mode"] == "wallet":
+            process_session_tick(conn, sess["session_id"])
+        reason = "driver_stop" if is_driver else "host_complete"
+        settled = settle_session(conn, sess["session_id"], stop_reason=reason)
+    return {"ok": True, **settled}
+
+
 @api_router.post("/sessions/{session_or_booking_id}/start")
 async def start_session(
     session_or_booking_id: str,
@@ -2044,33 +2294,19 @@ async def start_session(
     user: dict = Depends(get_current_user),
 ):
     with get_conn() as conn:
-        sess = conn.execute(
-            "SELECT * FROM sessions WHERE session_id = ? OR booking_id = ?",
-            (session_or_booking_id, session_or_booking_id),
-        ).fetchone()
-        if not sess:
-            raise HTTPException(status_code=404, detail="Session not found")
-        _verify_host_owner(conn, sess["station_id"], user, x_host_token)
-
-        if sess["status"] != "READY":
-            raise HTTPException(status_code=409, detail=f"Session cannot start from status {sess['status']}")
-
-        now_iso = datetime.now(timezone.utc).isoformat()
-        conn.execute(
-            "UPDATE sessions SET status = 'CHARGING', started_at = ? WHERE session_id = ?",
-            (now_iso, sess["session_id"]),
+        return start_session_from_host(
+            conn,
+            session_or_booking_id=session_or_booking_id,
+            actor_user=user,
+            x_host_token=x_host_token,
+            verify_host_owner_fn=_verify_host_owner,
         )
-        conn.execute(
-            "UPDATE bookings SET status = 'CHARGING' WHERE booking_id = ?",
-            (sess["booking_id"],),
-        )
-    return {"ok": True, "session_id": sess["session_id"], "status": "CHARGING", "started_at": now_iso}
 
 
 @api_router.post("/sessions/{session_or_booking_id}/complete")
 async def complete_session(
     session_or_booking_id: str,
-    req: SessionCompleteRequest,
+    req: Optional[SessionCompleteRequest] = None,
     x_host_token: Optional[str] = Header(default=None),
     user: dict = Depends(get_current_user),
 ):
@@ -2087,30 +2323,40 @@ async def complete_session(
             raise HTTPException(status_code=409, detail=f"Session cannot complete from status {sess['status']}")
 
         settings = get_app_settings(conn)
-        fee_pct = float(settings.get("platform_fee_percent", 5.0))
-        amount = round(float(req.kwh_delivered) * float(sess["price_per_kwh"]), 2)
-        platform_fee = round(amount * (fee_pct / 100.0), 2)
-        net_host_amount = round(amount - platform_fee, 2)
-        now_iso = datetime.now(timezone.utc).isoformat()
-        conn.execute(
-            """
-            UPDATE sessions
-            SET status = 'COMPLETED', kwh_delivered = ?, amount = ?, platform_fee = ?, net_host_amount = ?, completed_at = ?
-            WHERE session_id = ?
-            """,
-            (req.kwh_delivered, amount, platform_fee, net_host_amount, now_iso, sess["session_id"]),
-        )
-        conn.execute(
-            "UPDATE bookings SET status = 'COMPLETED' WHERE booking_id = ?",
-            (sess["booking_id"],),
+        meter_mode = sess["meter_mode"] or resolve_meter_mode(settings)
+        if sess["billing_mode"] == "wallet":
+            if sess["status"] == "CHARGING":
+                process_session_tick(conn, sess["session_id"])
+            # Under simulated mode, server ignores client-sent kwh_delivered completely
+            final_kwh = req.kwh_delivered if (req and meter_mode == "manual") else None
+            if meter_mode == "manual" and final_kwh is None:
+                raise HTTPException(status_code=422, detail="kwh_delivered is required in manual metering mode")
+            settled = settle_session(conn, sess["session_id"], stop_reason="host_complete", final_kwh=final_kwh)
+            return {
+                "ok": True,
+                "session_id": settled["session_id"],
+                "status": "COMPLETED",
+                "kwh_delivered": settled["kwh_delivered"],
+                "price_per_kwh": settled["price_per_kwh"],
+                "amount": round(settled["cost_so_far_paise"] / 100.0, 2),
+                **settled,
+            }
+
+        if req is None or req.kwh_delivered is None:
+            raise HTTPException(status_code=422, detail="kwh_delivered is required")
+        settled = settle_session(
+            conn,
+            sess["session_id"],
+            stop_reason="host_complete",
+            final_kwh=float(req.kwh_delivered),
         )
     return {
         "ok": True,
-        "session_id": sess["session_id"],
+        "session_id": settled["session_id"],
         "status": "COMPLETED",
-        "kwh_delivered": req.kwh_delivered,
-        "price_per_kwh": float(sess["price_per_kwh"]),
-        "amount": amount,
+        "kwh_delivered": settled["kwh_delivered"],
+        "price_per_kwh": settled["price_per_kwh"],
+        "amount": round(float(settled["kwh_delivered"]) * float(settled["price_per_kwh"]), 2),
     }
 
 
@@ -2140,6 +2386,18 @@ async def get_session_upi_pay(
             raise HTTPException(status_code=404, detail="Host station not found")
 
         amount = float(sess["amount"] or 0.0)
+        if sess["payment_status"] == "PAID_WALLET":
+            return {
+                "session_id": sess["session_id"],
+                "already_paid": True,
+                "payment_status": "PAID_WALLET",
+                "amount": amount,
+                "kwh_delivered": float(sess["kwh_delivered"] or 0.0),
+                "host_name": host["host_name"],
+                "station_name": host["name"],
+                "upi_link": None,
+            }
+
         pa = quote(host["host_upi_id"], safe="")
         pn = quote(host["host_name"], safe="")
         upi_link = f"upi://pay?pa={pa}&pn={pn}&am={amount:.2f}&tn=VoltRoute"
@@ -2149,6 +2407,8 @@ async def get_session_upi_pay(
         )
     return {
         "session_id": sess["session_id"],
+        "already_paid": False,
+        "payment_status": "INITIATED",
         "amount": amount,
         "kwh_delivered": float(sess["kwh_delivered"] or 0.0),
         "host_name": host["host_name"],

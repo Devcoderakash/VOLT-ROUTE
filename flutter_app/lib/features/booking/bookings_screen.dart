@@ -7,6 +7,7 @@ import '../../shared/empty_error_view.dart';
 import '../../shared/skeletons.dart';
 import '../../shared/volt_widgets.dart';
 import '../auth/auth_provider.dart';
+import '../session/live_session_screen.dart';
 import 'booking_model.dart';
 import 'booking_provider.dart';
 import 'rating_dialog.dart';
@@ -267,6 +268,21 @@ class _BookingTile extends StatelessWidget {
               style: VoltTheme.body(size: 12, weight: FontWeight.w700, color: VoltColors.amber),
             ),
           ],
+          if (const {'CONFIRMED', 'ACCEPTED'}.contains(booking.status) && booking.activationCode != null) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: VoltColors.emeraldSoft,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: VoltColors.emeraldBorder),
+              ),
+              child: Text(
+                'Activation Code: ${booking.activationCode}',
+                style: VoltTheme.display(size: 14, color: VoltColors.emeraldDark),
+              ),
+            ),
+          ],
           if (booking.kwhDelivered != null || booking.amount != null) ...[
             const SizedBox(height: 8),
             Text(
@@ -287,6 +303,31 @@ class _BookingTile extends StatelessWidget {
             spacing: 8,
             runSpacing: 8,
             children: [
+              if (const {'CONFIRMED', 'ACCEPTED'}.contains(booking.status) && booking.activationCode != null)
+                FilledButton.icon(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => LiveSessionScreen(
+                        initialBookingId: booking.bookingId,
+                        initialCode: booking.activationCode,
+                      ),
+                    ),
+                  ),
+                  icon: const Icon(Icons.bolt_rounded, size: 18),
+                  label: const Text('Activate'),
+                ),
+              if (booking.status == 'CHARGING')
+                FilledButton.icon(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => LiveSessionScreen(sessionId: booking.sessionId ?? booking.bookingId),
+                    ),
+                  ),
+                  icon: const Icon(Icons.electric_bolt_rounded, size: 18),
+                  label: const Text('Live Session'),
+                ),
               if (const {'PENDING', 'CONFIRMED', 'ACCEPTED'}.contains(booking.status))
                 OutlinedButton(
                   onPressed: onCancel,
@@ -297,11 +338,18 @@ class _BookingTile extends StatelessWidget {
                   child: const Text('Cancel'),
                 ),
               if (booking.status == 'COMPLETED') ...[
-                FilledButton.icon(
-                  onPressed: onPayUpi,
-                  icon: const Icon(Icons.qr_code_2_rounded, size: 18),
-                  label: const Text('Pay via UPI'),
-                ),
+                if (booking.paymentStatus == 'PAID_WALLET')
+                  const VoltBadge(
+                    label: 'Paid via Wallet',
+                    fg: VoltColors.emeraldDark,
+                    bg: VoltColors.emeraldSoft,
+                  )
+                else
+                  FilledButton.icon(
+                    onPressed: onPayUpi,
+                    icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+                    label: const Text('Pay via UPI'),
+                  ),
                 OutlinedButton.icon(
                   onPressed: onRate,
                   icon: const Icon(Icons.star_outline_rounded, size: 18),

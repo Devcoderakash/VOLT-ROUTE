@@ -444,4 +444,89 @@ class VoltApi {
       throw DioClient.mapDioError(e);
     }
   }
+
+  // ---------------------------------------------------------------------------
+  // Wallet, Activation & Live Charging Billing
+  // ---------------------------------------------------------------------------
+
+  Future<Map<String, dynamic>> fetchWallet() async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>('/wallet');
+      return res.data ?? {};
+    } catch (e) {
+      throw DioClient.mapDioError(e);
+    }
+  }
+
+  Future<Map<String, dynamic>> topupWallet(int amountPaise, {String? note}) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/wallet/topup',
+        data: {
+          'amount_paise': amountPaise,
+          if (note != null && note.isNotEmpty) 'note': note,
+        },
+      );
+      return res.data ?? {};
+    } catch (e) {
+      throw DioClient.mapDioError(e);
+    }
+  }
+
+  Future<Map<String, dynamic>> fetchWalletTransactions({int limit = 50}) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/wallet/transactions',
+        queryParameters: {'limit': limit},
+      );
+      return res.data ?? {};
+    } catch (e) {
+      throw DioClient.mapDioError(e);
+    }
+  }
+
+  Future<Map<String, dynamic>> activateSession({
+    required String bookingId,
+    required String activationCode,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/sessions/activate',
+        data: {
+          'booking_id': bookingId.trim(),
+          'activation_code': activationCode.trim(),
+        },
+      );
+      return res.data ?? {};
+    } catch (e) {
+      throw DioClient.mapDioError(e);
+    }
+  }
+
+  Future<Map<String, dynamic>> fetchActiveSession() async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>('/sessions/active');
+      return res.data ?? {};
+    } catch (e) {
+      throw DioClient.mapDioError(e);
+    }
+  }
+
+  Future<Map<String, dynamic>> fetchLiveSession(String sessionOrBookingId) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>('/sessions/$sessionOrBookingId/live');
+      return res.data ?? {};
+    } catch (e) {
+      throw DioClient.mapDioError(e);
+    }
+  }
+
+  Future<Map<String, dynamic>> stopSession(String sessionOrBookingId) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>('/sessions/$sessionOrBookingId/stop');
+      return res.data ?? {};
+    } catch (e) {
+      throw DioClient.mapDioError(e);
+    }
+  }
 }

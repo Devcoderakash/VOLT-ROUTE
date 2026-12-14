@@ -14,7 +14,10 @@ import 'features/booking/booking_provider.dart';
 import 'features/booking/booking_sheet.dart';
 import 'features/booking/bookings_screen.dart';
 import 'features/profile/profile_screen.dart';
+import 'features/session/live_session_provider.dart';
+import 'features/session/live_session_screen.dart';
 import 'features/splash/splash_screen.dart';
+import 'features/wallet/wallet_provider.dart';
 import 'features/stations/home_screen.dart';
 import 'features/stations/map_screen.dart';
 import 'features/stations/station_model.dart';
@@ -33,6 +36,8 @@ class VoltRouteApp extends StatefulWidget {
   final LocalCache? overrideCache;
   final AuthProvider? overrideAuth;
   final VehicleProvider? overrideVehicle;
+  final WalletProvider? overrideWallet;
+  final LiveSessionProvider? overrideSession;
   final Future<SplashDestination> Function()? overrideResolveSplash;
   final bool skipInitialNetworkSync;
   final Duration splashAnimationDuration;
@@ -44,6 +49,8 @@ class VoltRouteApp extends StatefulWidget {
     this.overrideCache,
     this.overrideAuth,
     this.overrideVehicle,
+    this.overrideWallet,
+    this.overrideSession,
     this.overrideResolveSplash,
     this.skipInitialNetworkSync = false,
     this.splashAnimationDuration = const Duration(milliseconds: 2200),
@@ -61,6 +68,8 @@ class _VoltRouteAppState extends State<VoltRouteApp> {
   late final VehicleProvider _vehicle;
   late final StationProvider _stations;
   late final BookingProvider _bookings;
+  late final WalletProvider _wallet;
+  late final LiveSessionProvider _liveSession;
   bool _vehicleSetupSkippedThisSession = false;
   bool _forceVehicleConnectAfterAuth = false;
 
@@ -73,6 +82,8 @@ class _VoltRouteAppState extends State<VoltRouteApp> {
     _vehicle = widget.overrideVehicle ?? VehicleProvider(api: _api, cache: _cache);
     _stations = StationProvider(api: _api, cache: _cache);
     _bookings = BookingProvider(api: _api);
+    _wallet = widget.overrideWallet ?? WalletProvider(api: _api);
+    _liveSession = widget.overrideSession ?? LiveSessionProvider(api: _api, walletProvider: _wallet);
 
     // Refresh recommendations automatically whenever live OBD SoC changes by >=2%
     _vehicle.onSignificantSocChange = () {
@@ -92,6 +103,8 @@ class _VoltRouteAppState extends State<VoltRouteApp> {
     if (verifiedOnline && _auth.isAuthenticated && !widget.skipInitialNetworkSync) {
       await _vehicle.syncFromBackend(timeout: const Duration(seconds: 3));
       _bookings.syncBookings(silent: true);
+      _wallet.syncWallet(silent: true);
+      _liveSession.restoreActiveSession();
     }
     if (!widget.skipInitialNetworkSync && _auth.isAuthenticated && _vehicle.hasConfiguredVehicle) {
       _stations.ensureInitialLocationAndRefresh(_vehicle);
@@ -116,6 +129,8 @@ class _VoltRouteAppState extends State<VoltRouteApp> {
     Future(() async {
       await _vehicle.syncFromBackend(timeout: const Duration(seconds: 3));
       await _bookings.syncBookings(silent: true);
+      await _wallet.syncWallet(silent: true);
+      await _liveSession.restoreActiveSession();
     });
   }
 
@@ -123,6 +138,8 @@ class _VoltRouteAppState extends State<VoltRouteApp> {
   void dispose() {
     if (widget.overrideAuth == null) _auth.dispose();
     if (widget.overrideVehicle == null) _vehicle.dispose();
+    if (widget.overrideWallet == null) _wallet.dispose();
+    if (widget.overrideSession == null) _liveSession.dispose();
     _stations.dispose();
     _bookings.dispose();
     super.dispose();
@@ -136,6 +153,8 @@ class _VoltRouteAppState extends State<VoltRouteApp> {
         ChangeNotifierProvider.value(value: _vehicle),
         ChangeNotifierProvider.value(value: _stations),
         ChangeNotifierProvider.value(value: _bookings),
+        ChangeNotifierProvider.value(value: _wallet),
+        ChangeNotifierProvider.value(value: _liveSession),
       ],
       child: MaterialApp(
         title: 'VoltRoute',
@@ -341,6 +360,29 @@ class _DriverShellState extends State<DriverShell> {
     return Scaffold(
       appBar: AppBar(
         title: const VoltBrandLogo(size: 34, showPill: true),
+        actions: [
+          Consumer<LiveSessionProvider>(
+            builder: (ctx, lsp, _) {
+              if (!lsp.hasActiveCharging) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.only(right: 10),
+                child: ActionChip(
+                  avatar: const Icon(Icons.bolt_rounded, size: 16, color: VoltColors.emeraldBright),
+                  backgroundColor: VoltColors.emeraldSoft,
+                  side: const BorderSide(color: VoltColors.emeraldBorder),
+                  label: Text(
+                    '₹${(lsp.animatedBalancePaise / 100.0).toStringAsFixed(2)} Live',
+                    style: VoltTheme.body(size: 12, weight: FontWeight.w700, color: VoltColors.emeraldDark),
+                  ),
+                  onPressed: () => Navigator.push(
+                    ctx,
+                    MaterialPageRoute(builder: (_) => const LiveSessionScreen()),
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(1),
           child: Divider(height: 1, color: VoltColors.border),

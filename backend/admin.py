@@ -218,7 +218,23 @@ class SettingsPatch(BaseModel):
     max_home_kw: Optional[float] = Field(None, ge=1.0, le=22.0)
     request_expiry_minutes: Optional[float] = Field(None, ge=0.5, le=60.0)
     emergency_battery_threshold: Optional[float] = Field(None, ge=5.0, le=40.0)
+    meter_mode: Optional[Literal["simulated", "manual", "ocpp"]] = None
+    billing_tick_seconds: Optional[int] = Field(None, ge=2, le=120)
+    min_start_balance_paise: Optional[int] = Field(None, ge=100, le=100000)
+    preauth_hold_paise: Optional[int] = Field(None, ge=500, le=500000)
+    low_balance_warning_minutes: Optional[float] = Field(None, ge=0.5, le=30.0)
+    show_platform_fee_to_driver: Optional[bool] = None
     score_weights: Optional[ScoreWeightsPatch] = None
+
+
+class WalletAdjustBody(BaseModel):
+    delta_paise: int = Field(..., ge=-2000000, le=2000000)
+    reason: str = Field(..., min_length=3, max_length=300)
+
+    @field_validator("reason")
+    @classmethod
+    def clean_adjust_reason(cls, v: str) -> str:
+        return sanitize_text(v, max_len=300) or "Manual admin adjustment"
 
 
 class CreateAdminBody(BaseModel):
@@ -1087,6 +1103,51 @@ def admin_force_complete_session(session_id: str, body: ForceCompleteBody, admin
     return {"ok": True, "session_id": sess["session_id"], "status": "COMPLETED", "amount": amount, "platform_fee": fee}
 
 
+@admin_router.post("/sessions/{session_id}/force-stop")
+def admin_force_stop_session(
+    session_id: str,
+    body: Optional[ReasonBody] = None,
+    admin: dict = Depends(require_admin),
+):
+    from billing import process_session_tick, settle_session
+
+    with get_conn() as conn:
+        sess = conn.execute(
+            "SELECT * FROM sessions WHERE session_id = ? OR booking_id = ?",
+            (session_id, session_id),
+        ).fetchone()
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        if sess["status"] in ("COMPLETED", "CANCELLED"):
+            raise HTTPException(status_code=409, detail=f"Session already ended ({sess['status']})")
+        before = {
+            "status": sess["status"],
+            "kwh_metered": sess["kwh_metered"],
+            "billed_paise": sess["billed_paise"],
+        }
+        if sess["billing_mode"] == "wallet" and sess["status"] == "CHARGING":
+            process_session_tick(conn, sess["session_id"])
+        settled = settle_session(conn, sess["session_id"], stop_reason="admin_force_stop")
+        after = {
+            "status": settled["status"],
+            "kwh_delivered": settled["kwh_delivered"],
+            "cost_so_far_paise": settled["cost_so_far_paise"],
+            "stop_reason": "admin_force_stop",
+            "reason": body.reason if body and body.reason else "Force-stopped by administrator",
+        }
+        record_audit_log(
+            conn,
+            admin["admin_id"],
+            admin["email"],
+            "force_stop_session",
+            "session",
+            sess["session_id"],
+            before,
+            after,
+        )
+    return {"ok": True, **settled}
+
+
 # ---------------------------------------------------------------------------
 # Ratings & Reports Moderation
 # ---------------------------------------------------------------------------
@@ -1285,6 +1346,7 @@ def list_admin_users(
             page_size,
         )
     for item in res["items"]:
+        item.pop("password_hash", None)
         is_blk = bool(item.get("is_blocked") or item.get("blocked"))
         item["blocked"] = is_blk
         item["is_blocked"] = is_blk
@@ -1344,6 +1406,22 @@ def unblock_admin_user(user_id: str, admin: dict = Depends(require_admin)):
         )
         record_audit_log(conn, admin["admin_id"], admin["email"], "unblock_user", "user", row["id"], before, {"blocked": False})
     return {"ok": True, "user_id": row["id"], "driver_token": row["driver_token"] or row["id"], "blocked": False}
+
+
+@admin_router.post("/users/{user_id}/wallet-adjust")
+def admin_wallet_adjust(
+    user_id: str,
+    body: WalletAdjustBody,
+    admin: dict = Depends(require_super_admin),
+):
+    from billing import adjust_wallet_admin
+
+    with get_conn() as conn:
+        row = conn.execute("SELECT id FROM users WHERE id = ? OR driver_token = ?", (user_id, user_id)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="User not found")
+        wallet = adjust_wallet_admin(conn, row["id"], body.delta_paise, body.reason, admin)
+    return {"ok": True, "user_id": row["id"], "wallet": wallet}
 
 
 # ---------------------------------------------------------------------------

@@ -12,9 +12,13 @@ import '../../shared/legal_sheet.dart';
 import '../../shared/volt_widgets.dart';
 import '../auth/auth_provider.dart';
 import '../booking/booking_provider.dart';
+import '../session/live_session_provider.dart';
+import '../session/live_session_screen.dart';
 import '../vehicle/vehicle_model.dart';
 import '../vehicle/vehicle_provider.dart';
 import '../vehicle/vehicle_setup_screen.dart';
+import '../wallet/wallet_provider.dart';
+import '../wallet/wallet_screen.dart';
 
 class ProfileScreen extends StatelessWidget {
   final VoidCallback onRequireSignIn;
@@ -109,11 +113,16 @@ class ProfileScreen extends StatelessWidget {
 
     final u = auth.user!;
     final stats = auth.stats;
+    final wp = context.watch<WalletProvider>();
+    final lsp = context.watch<LiveSessionProvider>();
+    final walletBalPaise = wp.summary?.availableBalancePaise ?? stats?.availableBalancePaise ?? u.walletBalancePaise;
+    final credits = wp.summary?.greenCredits ?? stats?.greenCredits ?? u.greenCredits;
 
     return RefreshIndicator(
       onRefresh: () async {
         await auth.refreshProfile();
         await vp.syncFromBackend();
+        await wp.syncWallet(silent: true);
       },
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
@@ -161,6 +170,74 @@ class ProfileScreen extends StatelessWidget {
                   icon: const Icon(Icons.edit_outlined),
                 ),
               ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // Charging Wallet & Eco Credits Card
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.account_balance_wallet_outlined, color: VoltColors.emeraldBright),
+                      const SizedBox(width: 8),
+                      Text('Charging Wallet (Simulated)', style: VoltTheme.display(size: 16)),
+                      const Spacer(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: VoltColors.emeraldSoft,
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          '$credits Green Credits',
+                          style: VoltTheme.body(size: 11.5, weight: FontWeight.w700, color: VoltColors.emeraldDark),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    formatInrFromPaise(walletBalPaise),
+                    style: VoltTheme.display(size: 26, color: VoltColors.ink),
+                  ),
+                  if (wp.hasInProgressCharge || lsp.hasActiveCharging) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'Charging session in progress · Tap Live Session to monitor',
+                      style: VoltTheme.body(size: 12, weight: FontWeight.w700, color: VoltColors.emeraldBright),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton(
+                          onPressed: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => const WalletScreen()),
+                          ),
+                          child: const Text('Wallet & Ledger'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => const LiveSessionScreen()),
+                          ),
+                          child: Text(lsp.hasActiveCharging ? 'Live Session' : 'Activate'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 14),

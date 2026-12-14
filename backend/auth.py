@@ -91,6 +91,9 @@ def serialize_user(row: Any) -> dict[str, Any]:
         "is_blocked": bool(d.get("is_blocked") or d.get("blocked")),
         "language": d.get("language") or "en",
         "notification_prefs": prefs,
+        "wallet_balance_paise": int(d.get("wallet_balance_paise") or 0),
+        "session_due_paise": int(d.get("session_due_paise") or 0),
+        "green_credits": int(d.get("green_credits") or 0),
     }
 
 

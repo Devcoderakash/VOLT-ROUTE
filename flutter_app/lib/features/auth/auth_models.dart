@@ -9,6 +9,9 @@ class UserProfile {
   final bool isBlocked;
   final String language;
   final Map<String, bool> notificationPrefs;
+  final int walletBalancePaise;
+  final int sessionDuePaise;
+  final int greenCredits;
 
   const UserProfile({
     required this.id,
@@ -25,6 +28,9 @@ class UserProfile {
       'rescue_alerts': true,
       'promos': false,
     },
+    this.walletBalancePaise = 0,
+    this.sessionDuePaise = 0,
+    this.greenCredits = 0,
   });
 
   factory UserProfile.fromJson(Map<String, dynamic> j) => UserProfile(
@@ -39,6 +45,9 @@ class UserProfile {
         language: j['language'] as String? ?? 'en',
         notificationPrefs: (j['notification_prefs'] as Map<String, dynamic>? ?? {})
             .map((k, v) => MapEntry(k, v == true)),
+        walletBalancePaise: (j['wallet_balance_paise'] as num? ?? 0).toInt(),
+        sessionDuePaise: (j['session_due_paise'] as num? ?? 0).toInt(),
+        greenCredits: (j['green_credits'] as num? ?? 0).toInt(),
       );
 
   Map<String, dynamic> toJson() => {
@@ -52,6 +61,9 @@ class UserProfile {
         'is_blocked': isBlocked,
         'language': language,
         'notification_prefs': notificationPrefs,
+        'wallet_balance_paise': walletBalancePaise,
+        'session_due_paise': sessionDuePaise,
+        'green_credits': greenCredits,
       };
 }
 
@@ -63,6 +75,10 @@ class ProfileStats {
   final int rescueBookingsUsed;
   final int completedSessions;
   final int totalBookings;
+  final int greenCredits;
+  final int walletBalancePaise;
+  final int availableBalancePaise;
+  final int sessionDuePaise;
 
   const ProfileStats({
     required this.totalKwhCharged,
@@ -72,6 +88,10 @@ class ProfileStats {
     required this.rescueBookingsUsed,
     required this.completedSessions,
     required this.totalBookings,
+    this.greenCredits = 0,
+    this.walletBalancePaise = 0,
+    this.availableBalancePaise = 0,
+    this.sessionDuePaise = 0,
   });
 
   factory ProfileStats.fromJson(Map<String, dynamic> j) => ProfileStats(
@@ -82,5 +102,9 @@ class ProfileStats {
         rescueBookingsUsed: (j['rescue_bookings_used'] as num? ?? 0).toInt(),
         completedSessions: (j['completed_sessions'] as num? ?? 0).toInt(),
         totalBookings: (j['total_bookings'] as num? ?? 0).toInt(),
+        greenCredits: (j['green_credits'] as num? ?? 0).toInt(),
+        walletBalancePaise: (j['wallet_balance_paise'] as num? ?? 0).toInt(),
+        availableBalancePaise: (j['available_balance_paise'] as num? ?? 0).toInt(),
+        sessionDuePaise: (j['session_due_paise'] as num? ?? 0).toInt(),
       );
 }
