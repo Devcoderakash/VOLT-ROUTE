@@ -231,25 +231,7 @@ def google_sign_in(body: GoogleAuthRequest, request: Request, response: Response
             user_row = dict(conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone())
 
     google_auth_rate_limiter.clear(ip)
-    token, exp_iso, max_age = _create_user_token(user_row)
-    is_https = bool(os.environ.get("VERCEL") or request.url.scheme == "https")
-    response.set_cookie(
-        key=USER_COOKIE_NAME,
-        value=token,
-        httponly=True,
-        secure=is_https,
-        samesite="lax",
-        max_age=max_age,
-        path="/",
-    )
-
-    return {
-        "access_token": token,
-        "token_type": "bearer",
-        "expires_at": exp_iso,
-        "expires_in_seconds": max_age,
-        "user": serialize_user(user_row),
-    }
+    return _issue_user_auth_response(user_row, request, response)
 
 
 @auth_router.get("/me")
@@ -258,8 +240,9 @@ def auth_me(user: dict[str, Any] = Depends(get_current_user)):
 
 
 @auth_router.post("/logout")
-def auth_logout(response: Response):
-    response.delete_cookie(key=USER_COOKIE_NAME, path="/")
+def auth_logout(request: Request, response: Response):
+    secure_flag, samesite_flag = _cookie_policy(request)
+    response.delete_cookie(key=USER_COOKIE_NAME, path="/", secure=secure_flag, samesite=samesite_flag)
     return {"ok": True}
 
 
@@ -283,15 +266,30 @@ class ForgotPasswordRequest(BaseModel):
     email: str = Field(..., min_length=5, max_length=160)
 
 
+def _cookie_policy(request: Request) -> tuple[bool, str]:
+    is_https = bool(
+        os.environ.get("VERCEL")
+        or os.environ.get("RENDER")
+        or request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto", "").lower() == "https"
+    )
+    origin = (request.headers.get("origin") or "").strip().lower()
+    host = (request.headers.get("host") or "").strip().lower()
+    cross_site = bool(origin.startswith("https://") and host and not origin.endswith(f"://{host}"))
+    if is_https and cross_site:
+        return True, "none"
+    return is_https, "lax"
+
+
 def _issue_user_auth_response(user_row: dict[str, Any], request: Request, response: Response) -> dict[str, Any]:
     token, exp_iso, max_age = _create_user_token(user_row)
-    is_https = bool(os.environ.get("VERCEL") or request.url.scheme == "https")
+    secure_flag, samesite_flag = _cookie_policy(request)
     response.set_cookie(
         key=USER_COOKIE_NAME,
         value=token,
         httponly=True,
-        secure=is_https,
-        samesite="lax",
+        secure=secure_flag,
+        samesite=samesite_flag,
         max_age=max_age,
         path="/",
     )

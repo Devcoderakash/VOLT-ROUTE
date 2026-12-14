@@ -670,6 +670,48 @@ def _parse_osm_nominatim_station(item: dict, idx: int = 0) -> Optional[dict]:
     }
 
 
+def _fetch_overpass_stations(lat: float, lng: float) -> List[dict]:
+    query = f'[out:json][timeout:5];node["amenity"="charging_station"](around:25000,{lat},{lng});out body 20;'
+    try:
+        resp = httpx.post(
+            "https://overpass-api.de/api/interpreter",
+            data={"data": query},
+            headers=_OSM_HEADERS,
+            timeout=6.0,
+        )
+        if resp.status_code != 200:
+            return []
+        elements = resp.json().get("elements") or []
+        found: List[dict] = []
+        for idx, el in enumerate(elements):
+            tags = el.get("tags") or {}
+            el_lat, el_lng = el.get("lat"), el.get("lon")
+            if el_lat is None or el_lng is None:
+                continue
+            item = {
+                "osm_type": el.get("type", "node"),
+                "osm_id": el.get("id", idx),
+                "lat": el_lat,
+                "lon": el_lng,
+                "name": tags.get("name") or tags.get("operator") or tags.get("brand"),
+                "display_name": tags.get("addr:full") or tags.get("addr:street") or tags.get("addr:city"),
+                "extratags": tags,
+                "address": {
+                    "road": tags.get("addr:street"),
+                    "suburb": tags.get("addr:suburb"),
+                    "city": tags.get("addr:city"),
+                    "state": tags.get("addr:state"),
+                },
+            }
+            parsed = _parse_osm_nominatim_station(item, idx=idx)
+            if parsed:
+                found.append(parsed)
+        return found
+    except Exception as exc:
+        logger.warning(f"Overpass station fetch error: {exc}")
+        return []
+
+
 def _fetch_osm_nominatim_stations(lat: float, lng: float) -> List[dict]:
     found: List[dict] = []
     seen_ids: set[str] = set()
@@ -691,7 +733,7 @@ def _fetch_osm_nominatim_stations(lat: float, lng: float) -> List[dict]:
                 timeout=6.0,
             )
             if resp.status_code != 200:
-                continue
+                break
             rows = resp.json()
             if not isinstance(rows, list):
                 continue
@@ -705,6 +747,8 @@ def _fetch_osm_nominatim_stations(lat: float, lng: float) -> List[dict]:
         except Exception as exc:
             logger.warning(f"OSM Nominatim station fetch error: {exc}")
             break
+    if not found:
+        return _fetch_overpass_stations(lat, lng)
     return found
 
 
@@ -727,6 +771,27 @@ def _fetch_live_external_stations(lat: float, lng: float) -> List[dict]:
     return [dict(s) for s in stations]
 
 
+_INDIA_CITY_GEOCODE_FALLBACKS = [
+    {"name": "Bengaluru", "display_name": "Bengaluru, Karnataka, India", "lat": 12.9716, "lng": 77.5946},
+    {"name": "Bhopal", "display_name": "Bhopal, Madhya Pradesh, India", "lat": 23.2599, "lng": 77.4126},
+    {"name": "Indore", "display_name": "Indore, Madhya Pradesh, India", "lat": 22.7196, "lng": 75.8577},
+    {"name": "Mumbai", "display_name": "Mumbai, Maharashtra, India", "lat": 19.0760, "lng": 72.8777},
+    {"name": "Hyderabad", "display_name": "Hyderabad, Telangana, India", "lat": 17.3850, "lng": 78.4867},
+    {"name": "Pune", "display_name": "Pune, Maharashtra, India", "lat": 18.5204, "lng": 73.8567},
+    {"name": "Chennai", "display_name": "Chennai, Tamil Nadu, India", "lat": 13.0827, "lng": 80.2707},
+    {"name": "Delhi", "display_name": "New Delhi, Delhi, India", "lat": 28.6139, "lng": 77.2090},
+    {"name": "Ahmedabad", "display_name": "Ahmedabad, Gujarat, India", "lat": 23.0225, "lng": 72.5714},
+    {"name": "Jaipur", "display_name": "Jaipur, Rajasthan, India", "lat": 26.9124, "lng": 75.7873},
+    {"name": "Surat", "display_name": "Surat, Gujarat, India", "lat": 21.1702, "lng": 72.8311},
+    {"name": "Lucknow", "display_name": "Lucknow, Uttar Pradesh, India", "lat": 26.8467, "lng": 80.9462},
+    {"name": "Nagpur", "display_name": "Nagpur, Maharashtra, India", "lat": 21.1458, "lng": 79.0882},
+    {"name": "Kochi", "display_name": "Kochi, Kerala, India", "lat": 9.9312, "lng": 76.2673},
+    {"name": "Chandigarh", "display_name": "Chandigarh, India", "lat": 30.7333, "lng": 76.7794},
+    {"name": "Noida", "display_name": "Noida, Uttar Pradesh, India", "lat": 28.5355, "lng": 77.3910},
+    {"name": "Gurugram", "display_name": "Gurugram, Haryana, India", "lat": 28.4595, "lng": 77.0266},
+]
+
+
 def _geocode_nominatim(query: str, limit: int = 5) -> List[dict]:
     cleaned = query.strip()
     cache_key = f"{cleaned.lower()}:{limit}"
@@ -735,26 +800,65 @@ def _geocode_nominatim(query: str, limit: int = 5) -> List[dict]:
     if cached and (now_ts - cached[0]) < 600.0:
         return [dict(r) for r in cached[1]]
 
-    resp = httpx.get(
-        "https://nominatim.openstreetmap.org/search",
-        params={"q": cleaned, "format": "jsonv2", "limit": str(limit), "addressdetails": "1"},
-        headers=_OSM_HEADERS,
-        timeout=6.0,
-    )
-    resp.raise_for_status()
-    rows = resp.json()
-    results = []
-    if isinstance(rows, list):
-        for r in rows:
-            try:
-                lat = float(r["lat"])
-                lng = float(r["lon"])
-            except (KeyError, TypeError, ValueError):
-                continue
-            disp = str(r.get("display_name") or cleaned)
-            short = (r.get("name") or disp.split(",")[0]).strip()
-            results.append({"name": short, "display_name": disp, "lat": round(lat, 6), "lng": round(lng, 6)})
-    _GEOCODE_CACHE[cache_key] = (now_ts, results)
+    results: List[dict] = []
+    try:
+        resp = httpx.get(
+            "https://nominatim.openstreetmap.org/search",
+            params={"q": cleaned, "format": "jsonv2", "limit": str(limit), "addressdetails": "1"},
+            headers=_OSM_HEADERS,
+            timeout=5.0,
+        )
+        if resp.status_code == 200:
+            rows = resp.json()
+            if isinstance(rows, list):
+                for r in rows:
+                    try:
+                        lat = float(r["lat"])
+                        lng = float(r["lon"])
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    disp = str(r.get("display_name") or cleaned)
+                    short = (r.get("name") or disp.split(",")[0]).strip()
+                    results.append({"name": short, "display_name": disp, "lat": round(lat, 6), "lng": round(lng, 6)})
+    except Exception as exc:
+        logger.warning(f"Nominatim geocode error for {cleaned!r}: {exc}")
+
+    # Secondary OSM-backed geocoder (Photon) when Nominatim rate-limits cloud IPs (e.g. Render/CF)
+    if not results:
+        try:
+            ph = httpx.get(
+                "https://photon.komoot.io/api/",
+                params={"q": cleaned, "limit": str(limit), "lat": "22.5", "lon": "78.9"},
+                headers=_OSM_HEADERS,
+                timeout=5.0,
+            )
+            if ph.status_code == 200:
+                for feat in (ph.json().get("features") or [])[:limit]:
+                    coords = (feat.get("geometry") or {}).get("coordinates") or []
+                    props = feat.get("properties") or {}
+                    if len(coords) < 2:
+                        continue
+                    short = (props.get("name") or props.get("city") or cleaned).strip()
+                    parts = [props.get("name"), props.get("city"), props.get("state"), props.get("country")]
+                    disp = ", ".join(str(p).strip() for p in parts if p)
+                    results.append({
+                        "name": short,
+                        "display_name": disp or short,
+                        "lat": round(float(coords[1]), 6),
+                        "lng": round(float(coords[0]), 6),
+                    })
+        except Exception as exc:
+            logger.warning(f"Photon geocode error for {cleaned!r}: {exc}")
+
+    if not results:
+        q_low = cleaned.lower()
+        results = [
+            dict(c) for c in _INDIA_CITY_GEOCODE_FALLBACKS
+            if q_low in c["name"].lower() or q_low in c["display_name"].lower()
+        ][:limit]
+
+    if results:
+        _GEOCODE_CACHE[cache_key] = (now_ts, results)
     return results
 
 
@@ -2118,20 +2222,40 @@ app.include_router(auth_router)
 app.include_router(profile_router)
 app.include_router(admin_router)
 
-_raw_origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "http://localhost:3000,http://localhost:3005").split(",") if o.strip()]
+_raw_origins = [
+    o.strip()
+    for o in os.environ.get(
+        "CORS_ORIGINS",
+        "https://volt-route.vercel.app,https://volt-route.onrender.com,http://localhost:3000,http://localhost:3005",
+    ).split(",")
+    if o.strip()
+]
 _cors_origins = [o for o in _raw_origins if o != "*"]
+for _default_origin in ("https://volt-route.vercel.app", "https://volt-route.onrender.com"):
+    if _default_origin not in _cors_origins:
+        _cors_origins.append(_default_origin)
 for _vercel_env in ("VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
     _host = os.environ.get(_vercel_env, "").strip()
     if _host:
         _cors_origins.append(f"https://{_host}")
+_render_ext = os.environ.get("RENDER_EXTERNAL_URL", "").strip()
+if _render_ext and _render_ext not in _cors_origins:
+    _cors_origins.append(_render_ext)
 if not _cors_origins:
-    _cors_origins = ["http://localhost:3000", "http://localhost:3005", "http://127.0.0.1:3000", "http://127.0.0.1:3005"]
+    _cors_origins = [
+        "https://volt-route.vercel.app",
+        "https://volt-route.onrender.com",
+        "http://localhost:3000",
+        "http://localhost:3005",
+        "http://127.0.0.1:3000",
+        "http://127.0.0.1:3005",
+    ]
 
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
     allow_origins=_cors_origins,
-    allow_origin_regex=r"https://.*\.vercel\.app",
+    allow_origin_regex=r"https://.*\.(vercel\.app|onrender\.com)",
     allow_methods=["*"],
     allow_headers=["*"],
 )

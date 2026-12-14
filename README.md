@@ -252,10 +252,11 @@ Where:
 
 ## 8. Deployment, Map & EV Data Sources, & Flutter App
 
-- **Production Deployment (Vercel Services):** [https://volt-route.vercel.app](https://volt-route.vercel.app) serves both the responsive React frontend, direct Android APK downloads (`/downloads/voltroute-app.apk` & `/downloads/voltroute-armv7.apk`), and the FastAPI backend (`/api/*`) backed by **Supabase PostgreSQL** (`backend/supabase_schema.sql`).
+- **Production Frontend (Vercel):** [https://volt-route.vercel.app](https://volt-route.vercel.app) serves the responsive React frontend and direct Android APK downloads (`/downloads/voltroute-app.apk` & `/downloads/voltroute-armv7.apk`), connected via `REACT_APP_BACKEND_URL` to the production FastAPI backend.
+- **Production Backend (Render + Supabase):** [https://volt-route.onrender.com](https://volt-route.onrender.com) serves the Python FastAPI engine (`/api/*`, `/docs`), CORS-enabled for `volt-route.vercel.app`, backed by **Supabase PostgreSQL** (`backend/supabase_schema.sql`). Vercel `/api/*` serverless fallback also remains configured in [vercel.json](vercel.json).
 - **Maps (OpenStreetMap + Leaflet):** Both Web (`react-leaflet`) and Flutter (`flutter_map`) render OpenStreetMap tiles (`tile.openstreetmap.org`, plus `tile.openstreetmap.de` fallback on mobile) with zero paid tile API key required.
-- **EV Station Data Sources:** Combines live real-world EV chargers (OpenStreetMap Nominatim `osm_live` out of the box, or Google Places API New when `GOOGLE_MAPS_API_KEY` is set in `backend/.env`) with Pan-India MVP public hubs and peer-to-peer Mobile-Station hosts across **Bengaluru, Bhopal, Indore, Mumbai, Hyderabad, Pune, Chennai, and Delhi NCR**.
-- **Flutter App (`flutter_app/`):** Cross-platform Flutter client matching the web UI/UX (`Outfit` + `Manrope`, `flutter_map`, `fl_chart`, UPI deep-linking, GPS, city geocoding via `GET /api/geocode`, OBD-II BLE/Wi-Fi support, and driver flows), pointed at `https://volt-route.vercel.app/api` by default:
+- **EV Station Data Sources:** Combines live real-world EV chargers (OpenStreetMap Nominatim + Overpass `osm_live` out of the box, or Google Places API New when `GOOGLE_MAPS_API_KEY` is set in `backend/.env`) with Pan-India MVP public hubs and peer-to-peer Mobile-Station hosts across **Bengaluru, Bhopal, Indore, Mumbai, Hyderabad, Pune, Chennai, and Delhi NCR**.
+- **Flutter App (`flutter_app/`):** Cross-platform Flutter client matching the web UI/UX (`Outfit` + `Manrope`, `flutter_map`, `fl_chart`, UPI deep-linking, GPS, city geocoding via `GET /api/geocode`, OBD-II BLE/Wi-Fi support, and driver flows), pointed at `https://volt-route.onrender.com/api` by default:
 
 ```bash
 cd flutter_app

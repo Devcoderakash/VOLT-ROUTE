@@ -1,7 +1,7 @@
 class AppConfig {
   static const String apiBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'https://volt-route.vercel.app/api',
+    defaultValue: 'https://volt-route.onrender.com/api',
   );
 
   static const String websiteUrl = String.fromEnvironment(

@@ -9,13 +9,31 @@ const BACKEND_URL =
 export const API = `${BACKEND_URL}/api`;
 
 const HOST_AUTH_KEY = "voltroute_host_auth";
+const USER_TOKEN_KEY = "voltroute_user_token";
 let inMemoryUserToken = null;
+
+function readSessionUserToken() {
+  if (inMemoryUserToken) return inMemoryUserToken;
+  try {
+    const saved = sessionStorage.getItem(USER_TOKEN_KEY);
+    if (saved) inMemoryUserToken = saved;
+    return saved || null;
+  } catch {
+    return null;
+  }
+}
 
 export const setUserAuthToken = (token) => {
   inMemoryUserToken = token || null;
+  try {
+    if (token) sessionStorage.setItem(USER_TOKEN_KEY, token);
+    else sessionStorage.removeItem(USER_TOKEN_KEY);
+  } catch {
+    // Ignore storage restriction
+  }
 };
 
-export const getUserAuthToken = () => inMemoryUserToken;
+export const getUserAuthToken = () => readSessionUserToken();
 
 export const getHostAuth = () => {
   try {
@@ -37,15 +55,16 @@ export const setHostAuth = (auth) => {
 
 export const api = axios.create({
   baseURL: API,
-  timeout: 30000,
+  timeout: 60000,
   withCredentials: true,
 });
 
 api.interceptors.request.use((config) => {
-  if (inMemoryUserToken) {
+  const token = readSessionUserToken();
+  if (token) {
     config.headers = config.headers || {};
     if (!config.headers.Authorization) {
-      config.headers.Authorization = `Bearer ${inMemoryUserToken}`;
+      config.headers.Authorization = `Bearer ${token}`;
     }
   }
   return config;
